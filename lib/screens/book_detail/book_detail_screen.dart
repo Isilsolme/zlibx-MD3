@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../../core/book_description.dart';
 import '../../models/display_book.dart';
 import '../../providers/books_provider.dart';
 import '../../providers/download_provider.dart';
@@ -31,12 +30,13 @@ class BookDetailScreen extends ConsumerWidget {
     // 兼容两种 arg：BookDetailArgs 和直接的 Book（旧调用方）。
     final initialBook = args.book!;
     final hash = initialBook.hash;
-    // A literal "null" description counts as missing, so the detail
-    // fetch still runs to get the real one.
-    final needsDetails =
-        initialBook.readOnlineUrl?.isNotEmpty != true ||
-        normalizedBookDescription(initialBook.description) == null;
-    final identifier = needsDetails && hash != null && hash.isNotEmpty
+    // The detail fetch is driven by the HASH, not by whether the entry
+    // book already looks complete: a search result carries its read link
+    // and description, so the old `needsDetails` gate skipped the whole
+    // provider for the most common entry point — ISBN, rating, keywords and
+    // related booklists were never shown. The provider short-circuits on a
+    // fresh cache, so books that already have extras cost no fetch.
+    final identifier = hash != null && hash.isNotEmpty
         ? BookIdentifier(
             initialBook.id.toString(),
             hash,
