@@ -15,6 +15,7 @@ import '../../providers/books_provider.dart';
 import '../../providers/favorites_transfer_provider.dart';
 import '../../services/favorites_transfer.dart';
 import '../../utils/diagnostics.dart';
+import '../../utils/error_text.dart';
 import '../../providers/download_provider.dart';
 import '../../providers/shelf_categories_provider.dart';
 import '../../providers/shelf_provider.dart';
@@ -728,7 +729,7 @@ class _FavoritesScreenState extends ConsumerState<FavoritesScreen>
         if (result.type == ResultType.done) return;
         if (mounted) _message(result.message);
       } catch (error) {
-        if (mounted) _message(error.toString());
+        if (mounted) _message(friendlyErrorText(error));
       }
       return;
     }

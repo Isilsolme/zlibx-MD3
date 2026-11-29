@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:olib_api_plugin/olib_api_plugin.dart';
 
+import '../services/booklist_html_cache.dart';
 import '../services/booklist_repository.dart';
 import 'auth_provider.dart';
 import 'zlibrary_provider.dart';
@@ -182,7 +183,7 @@ class BooklistDetailController
     // URL while the load is in flight must make the load's cache
     // stores drop (see BooklistHtmlCache), so the stale page cannot
     // re-enter the cache after the invalidation.
-    final fetchedAt = DateTime.now();
+    final fetchedAt = BooklistHtmlCache.stamp();
     final list = _list;
     final preview = list.previewBooks;
     final accountId = _accountId;
@@ -250,7 +251,7 @@ class BooklistDetailController
         background: hasLocalSnapshot,
         generation: generation,
         accountId: accountId,
-        fetchedAt: DateTime.now(),
+        fetchedAt: BooklistHtmlCache.stamp(),
       );
     }
     if (!_isCurrent(generation)) return;
@@ -375,7 +376,7 @@ class BooklistDetailController
     final generation = _generation;
     // See loadFirst: when this load's fetch started, for the
     // invalidation check on its cache store.
-    final fetchedAt = DateTime.now();
+    final fetchedAt = BooklistHtmlCache.stamp();
     final list = _list;
     final accountId = _accountId;
     final cachedPage = _repository.cachedBooksPage(

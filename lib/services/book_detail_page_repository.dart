@@ -55,7 +55,11 @@ class BookDetailPageRepository {
   /// The absolute detail-page URL for one site-relative [href] — the
   /// solver fallback's URL (the WebView follows it with the session
   /// cookies installed).
-  String pageUrl(String href) => 'https://${_api.domain}$href';
+  /// Absolute hrefs (some eapi answers already contain the full URL) must
+/// not be joined against the host again: `https://host/https://...` made the
+/// page solver fetch a URL that can never resolve.
+String pageUrl(String href) =>
+    href.startsWith('http') ? href : 'https://${_api.domain}$href';
 
   /// The plugin's short error for a browser-check wall (plus the
   /// older shapes a wall can surface as) — same matcher as the other

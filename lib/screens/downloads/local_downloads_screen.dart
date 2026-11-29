@@ -12,6 +12,7 @@ import '../../theme/app_colors.dart';
 import '../../theme/app_layout.dart';
 import '../../utils/cover_cache.dart';
 import '../../utils/file_utils.dart';
+import '../../utils/error_text.dart';
 import '../../widgets/empty_state.dart';
 
 import '../../utils/app_snack.dart';
@@ -443,7 +444,7 @@ class _DownloadItem extends ConsumerWidget {
       }
     } catch (error) {
       if (context.mounted) {
-        showAppSnack(context, error.toString());
+        showAppSnack(context, friendlyErrorText(error));
       }
     }
   }

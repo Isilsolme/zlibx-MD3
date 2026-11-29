@@ -128,6 +128,24 @@ class BooklistHtmlCache {
   /// invalidations are rare user actions so the map stays tiny.
   static final Map<String, DateTime> _invalidatedAt = <String, DateTime>{};
 
+  static DateTime _lastStamp = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// A strictly increasing timestamp used to order "this fetch started" and
+  /// "this URL was invalidated" — and shared with the providers that record
+  /// a load's fetch time.
+  ///
+  /// [DateTime.now] has millisecond resolution: on a fast device an
+  /// invalidation and a fetch can land in the same millisecond, and the
+  /// fetch was then dropped as stale even though it started after the write.
+  static DateTime stamp() {
+    final now = DateTime.now();
+    final next = now.isAfter(_lastStamp)
+        ? now
+        : _lastStamp.add(const Duration(microseconds: 1));
+    _lastStamp = next;
+    return next;
+  }
+
   /// True when [url] was invalidated after [fetchedAt] — i.e. a fetch
   /// that started at [fetchedAt] predates a write to this URL, so its
   /// data must not be applied or stored. Providers check this before
@@ -203,7 +221,7 @@ class BooklistHtmlCache {
     final box = _box;
     unawaited(box.delete(_key(url, accountId)));
     invalidateBooklistPages(url, accountId: accountId);
-    _invalidatedAt[_key(url, accountId)] = DateTime.now();
+    _invalidatedAt[_key(url, accountId)] = stamp();
   }
 
   /// Drops the parsed JSON pages (`#json-page=N`) of one booklist,
@@ -225,7 +243,7 @@ class BooklistHtmlCache {
     for (final key in keys) {
       unawaited(box.delete(key));
     }
-    _invalidatedAt[_key(url, accountId)] = DateTime.now();
+    _invalidatedAt[_key(url, accountId)] = stamp();
   }
 
   /// Deletes every entry older than [ttl] (and every entry with no

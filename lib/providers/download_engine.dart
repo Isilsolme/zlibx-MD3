@@ -66,7 +66,9 @@ mixin _DownloadEngineMixin on _DownloadPathsMixin {
       // Update to downloading
       _updateTask(
         id,
-        (t) => t.copyWith(status: DownloadStatus.downloading, progress: 0.0),
+        // Do not reset progress: a resume keeps the bytes already on disk,
+          // and zeroing the bar made it jump back to 0%.
+          (t) => t.copyWith(status: DownloadStatus.downloading),
       );
 
       // Write to a task-specific temporary file so cancellation never leaves
@@ -104,6 +106,7 @@ mixin _DownloadEngineMixin on _DownloadPathsMixin {
         // book's hash; verify it so a mirror answering the wrong file is
         // reported instead of published. z-library and LAN books carry no
         // md5-shaped hash and skip the check.
+        try {
         await _downloadWithRetry(
           cancelToken: cancelToken,
           attempt: () => DownloadStallGuard().run<void>(
@@ -129,6 +132,9 @@ mixin _DownloadEngineMixin on _DownloadPathsMixin {
           ),
           ),
         );
+        } finally {
+          dio.close();
+        }
       } else if (!alreadyExists) {
         // 默认路径：用户自己 z站 账号查 URL + 下载
         await _downloadWithRetry(

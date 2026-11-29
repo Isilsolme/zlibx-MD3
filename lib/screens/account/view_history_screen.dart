@@ -6,6 +6,7 @@ import '../../models/display_book.dart';
 import '../../routes/app_routes.dart';
 import '../../services/view_history_storage.dart';
 import '../../utils/date_text.dart';
+import '../../utils/error_text.dart';
 import '../../widgets/book_list_tile.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/gradient_app_bar.dart';
@@ -90,7 +91,7 @@ class _ViewHistoryScreenState extends State<ViewHistoryScreen> {
             return EmptyState(
               icon: Icons.error_outline,
               title: l10n.error,
-              message: snapshot.error.toString(),
+              message: friendlyErrorText(snapshot.error),
             );
           }
           final entries = snapshot.data ?? const [];
