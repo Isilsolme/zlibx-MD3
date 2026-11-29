@@ -485,6 +485,26 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    /// Truncate [value] to at most [maxBytes] UTF-8 bytes without splitting
+    /// a code point. Android limits one path component to 255 bytes, and a
+    /// CJK character is three bytes, so long Chinese titles overflow it.
+    private fun truncateUtf8Bytes(value: String, maxBytes: Int): String {
+        if (value.toByteArray(Charsets.UTF_8).size <= maxBytes) return value
+        val out = StringBuilder()
+        var used = 0
+        var index = 0
+        while (index < value.length) {
+            val codePoint = value.codePointAt(index)
+            val bytes = String(Character.toChars(codePoint))
+                .toByteArray(Charsets.UTF_8).size
+            if (used + bytes > maxBytes) break
+            out.appendCodePoint(codePoint)
+            used += bytes
+            index += Character.charCount(codePoint)
+        }
+        return out.toString()
+    }
+
     /// Copy the file behind [uri] into the app cache dir so it can be
     /// handed to share_plus as a plain file path (share_plus cannot
     /// share a content:// URI directly). Returns the temp file's
@@ -508,11 +528,23 @@ class MainActivity : FlutterActivity() {
             }
             // Keep CJK and other name characters intact; only strip
             // path separators so the name stays a single segment.
-            val safeName = (displayName?.takeIf { it.isNotBlank() }
+            val rawName = (displayName?.takeIf { it.isNotBlank() }
                 ?: uri.lastPathSegment?.takeIf { it.isNotBlank() }
                 ?: "shared_file")
                 .replace('/', '_')
                 .replace('\\', '_')
+            // Android rejects any single path component above 255 *bytes*,
+            // and a CJK character is three bytes. A book title longer than
+            // ~78 hanzi therefore made outputStream() throw and the whole
+            // share silently fail; truncate stem and extension separately on
+            // code-point boundaries so a multi-byte character is never cut.
+            val dot = rawName.lastIndexOf('.')
+            val safeStem =
+                if (dot > 0) rawName.substring(0, dot) else rawName
+            val safeExt =
+                if (dot > 0) rawName.substring(dot) else ""
+            val safeName = truncateUtf8Bytes(safeStem, 120) +
+                truncateUtf8Bytes(safeExt, 16)
             val file = File(
                 cacheDir,
                 "share_${System.currentTimeMillis()}_$safeName",

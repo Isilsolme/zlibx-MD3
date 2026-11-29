@@ -3,6 +3,23 @@
     <!-- Network permissions required for API access -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- open_filex's manifest merger injects four read-media permissions
+         (READ_EXTERNAL_STORAGE plus READ_MEDIA_IMAGES/VIDEO/AUDIO). This app
+         only ever opens files it produced itself, so they are pure noise —
+         and they are runtime-sensitive permissions we never request that
+         show up in permission reports. Keep them out of the merged manifest. -->
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        tools:node="remove" />
+    <uses-permission
+        android:name="android.permission.READ_MEDIA_IMAGES"
+        tools:node="remove" />
+    <uses-permission
+        android:name="android.permission.READ_MEDIA_VIDEO"
+        tools:node="remove" />
+    <uses-permission
+        android:name="android.permission.READ_MEDIA_AUDIO"
+        tools:node="remove" />
 
     <application
         android:label="zlibx"
