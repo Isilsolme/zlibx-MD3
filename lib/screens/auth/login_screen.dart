@@ -5,6 +5,7 @@ import '../../providers/auth_provider.dart';
 import '../../providers/domain_provider.dart';
 import '../../routes/app_routes.dart';
 import '../../providers/update_provider.dart';
+import '../../services/cookie_import.dart';
 import '../../utils/app_snack.dart';
 import '../../widgets/app_dialog.dart';
 import '../../widgets/domain_selector.dart';
@@ -186,6 +187,88 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         );
       }
     }
+  }
+
+  /// Sign in with a session cookie pasted from the browser. Only the
+  /// two remix_* session keys are read out of the text; the text itself is
+  /// never logged.
+  Future<void> _importCookie() async {
+    final l = AppLocalizations.of(context)!;
+    final controller = TextEditingController();
+    final raw = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(l.loginCookieImportTitle),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(l.loginCookieImportHint),
+            const SizedBox(height: 12),
+            TextField(
+              controller: controller,
+              minLines: 3,
+              maxLines: 8,
+              style: const TextStyle(fontSize: 12),
+              decoration: const InputDecoration(
+                border: OutlineInputBorder(),
+                hintText: 'remix_userid=...; remix_userkey=...',
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: Text(l.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(controller.text),
+            child: Text(l.loginCookieImportAction),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (raw == null || raw.trim().isEmpty || !mounted) return;
+
+    // The pasted session will be sent to the current mirror: confirm it.
+    final currentDomain = ref.read(domainProvider);
+    final trusted = await confirmMirrorTrust(
+      context,
+      currentDomain,
+      builtIn: ref.read(domainListProvider).contains(currentDomain),
+    );
+    if (!trusted || !mounted) return;
+
+    setState(() => _isLoading = true);
+    String? failure;
+    var success = false;
+    try {
+      success = await ref.read(authProvider.notifier).loginWithCookie(raw);
+    } on CookieImportException catch (e) {
+      failure = switch (e.kind) {
+        CookieImportError.unrecognized => l.loginCookieImportInvalid,
+        CookieImportError.missingUserId => l.loginCookieImportMissingUserId,
+        CookieImportError.missingUserKey => l.loginCookieImportMissingUserKey,
+      };
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
+    if (!mounted) return;
+    if (success) {
+      _navigateAfterAuthentication();
+      return;
+    }
+    unawaited(
+      showAppDialog(
+        context,
+        title: l.loginCookieImportTitle,
+        message: failure ?? l.loginCookieImportFailed,
+        confirmLabel: l.confirmOk,
+        confirmColor: Theme.of(context).colorScheme.primary,
+      ),
+    );
   }
 
   Future<void> _showSavedAccounts() async {
@@ -420,6 +503,17 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                               ),
                             ),
                           ],
+                          const SizedBox(height: 4),
+                          // Escape hatch for an account whose email/password
+                          // login the site refuses: the browser session still
+                          // works against the API.
+                          TextButton.icon(
+                            onPressed: _isLoading ? null : _importCookie,
+                            icon: const Icon(Icons.key_outlined),
+                            label: Text(
+                              AppLocalizations.of(context)!.loginCookieImport,
+                            ),
+                          ),
                         ],
                       ),
                     ),
