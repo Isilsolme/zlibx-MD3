@@ -59,6 +59,9 @@ mixin _DownloadEngineMixin on _DownloadPathsMixin {
       // Remember where the bytes live so a restart can claim the partial
       // file (the persisted task record carries this path).
       _updateTask(id, (t) => t.copyWith(partPath: temporaryPath));
+      // A promoted copy: the download bodies below are closures, and a
+      // captured nullable local is not promoted inside them.
+      final partPath = temporaryPath;
 
       // Update to downloading
       _updateTask(
@@ -101,43 +104,55 @@ mixin _DownloadEngineMixin on _DownloadPathsMixin {
         // book's hash; verify it so a mirror answering the wrong file is
         // reported instead of published. z-library and LAN books carry no
         // md5-shaped hash and skip the check.
-        await _downloadResumable(
-          dio,
-          presetUrl,
-          temporaryPath,
-          headers: presetHeaders,
-          expectedMd5: _expectedMd5Of(book),
-          onProgress: (received, total) {
-            // `total` can be 0 (empty body / CDN without length): only a
-            // positive total yields a valid fraction — 0/0 would push a
-            // NaN into the state and straight into the progress bar.
-            if (total > 0) {
-              final progress = received / total;
-              _updateProgress(id, progress);
-            }
-          },
-          cancelToken: cancelToken,
-          pendingWriter: pendingWriter,
-        );
-      } else if (!alreadyExists) {
-        // 默认路径：用户自己 z站 账号查 URL + 下载
-        try {
-          await _api.downloadBook(
-            book.id.toString(),
-            book.hash ?? '',
-            temporaryPath,
+        await DownloadStallGuard().run<void>(
+          parent: cancelToken,
+          body: (attemptToken, onBytes) => _downloadResumable(
+            dio,
+            presetUrl,
+            partPath,
+            headers: presetHeaders,
+            expectedMd5: _expectedMd5Of(book),
             onProgress: (received, total) {
-              // Same NaN guard as the preset branch above.
+              onBytes(received);
+              // `total` can be 0 (empty body / CDN without length): only a
+              // positive total yields a valid fraction — 0/0 would push a
+              // NaN into the state and straight into the progress bar.
               if (total > 0) {
                 final progress = received / total;
                 _updateProgress(id, progress);
               }
             },
-            cancelToken: cancelToken,
-            title: book.title,
+            cancelToken: attemptToken,
             pendingWriter: pendingWriter,
+          ),
+        );
+      } else if (!alreadyExists) {
+        // 默认路径：用户自己 z站 账号查 URL + 下载
+        try {
+          await DownloadStallGuard().run<void>(
+            parent: cancelToken,
+            body: (attemptToken, onBytes) => _api.downloadBook(
+              book.id.toString(),
+              book.hash ?? '',
+              partPath,
+              onProgress: (received, total) {
+                onBytes(received);
+                // Same NaN guard as the preset branch above.
+                if (total > 0) {
+                  final progress = received / total;
+                  _updateProgress(id, progress);
+                }
+              },
+              cancelToken: attemptToken,
+              title: book.title,
+              pendingWriter: pendingWriter,
+            ),
           );
         } on DownloadLimitReachedException {
+          rethrow;
+        } on DownloadNoProgressException {
+          // The stall guard already said what happened; a quota probe
+          // would only add a pointless request on a dead connection.
           rethrow;
         } catch (e) {
           // Z 站额度用尽的返回形态不稳定，失败后再查一次资料兜底识别

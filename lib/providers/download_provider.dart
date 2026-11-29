@@ -10,6 +10,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:olib_api_plugin/olib_api_plugin.dart';
+import '../services/download_stall_guard.dart';
 import '../services/hive_service.dart';
 import '../services/http_client.dart';
 import '../services/media_store.dart';
