@@ -341,16 +341,10 @@ mixin ZLibraryDownloads on ZLibraryApiBase {
       final text = utf8.decode(prefix, allowMalformed: true);
       final trimmed = text.trimLeft();
       final lower = trimmed.toLowerCase();
-      if (contentType.contains('text/html') ||
-          lower.startsWith('<!doctype html') ||
-          lower.startsWith('<html')) {
-        throw StateError(
-          'file endpoint answered an HTML page '
-          '(HTTP $status, content-type '
-          '${contentType.isEmpty ? 'none' : contentType}) — the mirror is '
-          'likely serving a challenge or error page',
-        );
-      }
+      // Some mirrors label the JSON link answer as text/html (or omit the
+      // type entirely): the BODY decides, not the header. Check for an
+      // envelope before rejecting an HTML answer — otherwise those mirrors
+      // look like a challenge page and the book can never be downloaded.
       if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
         if (!complete) {
           throw StateError(
@@ -358,6 +352,21 @@ mixin ZLibraryDownloads on ZLibraryApiBase {
           );
         }
         return _linkFromEnvelope(trimmed);
+      }
+      if (contentType.contains('text/html') ||
+          lower.startsWith('<!doctype html') ||
+          lower.startsWith('<html')) {
+        // Some mirrors answer the endpoint with an HTML interstitial that
+        // carries the real file link in an anchor or a script; salvage it
+        // before calling the page a wall.
+        final fromPage = _downloadLinkFromHtml(text);
+        if (fromPage != null) return fromPage;
+        throw StateError(
+          'file endpoint answered an HTML page '
+          '(HTTP $status, content-type '
+          '${contentType.isEmpty ? 'none' : contentType}) — the mirror is '
+          'likely serving a challenge or error page',
+        );
       }
       // The endpoint is streaming the file itself: drop the probe transfer
       // and let the download engine request it again with progress/Range.
@@ -370,6 +379,36 @@ mixin ZLibraryDownloads on ZLibraryApiBase {
       if (e.type == DioExceptionType.cancel) rethrow;
       throw StateError(_fromError(e).error ?? 'download link lookup failed');
     }
+  }
+
+  /// Best-effort extraction of the real file link from an HTML interstitial
+  /// (an anchor or a script URL pointing at `/dl/...`). Returns null when the
+  /// page carries no such link — a challenge/error page usually does not.
+  String? _downloadLinkFromHtml(String html) {
+    final candidates = <String>[];
+    final hrefRe = RegExp(
+      r'''href\s*=\s*["']([^"']+)["']''',
+      caseSensitive: false,
+    );
+    for (final match in hrefRe.allMatches(html)) {
+      candidates.add(match.group(1)!);
+    }
+    final urlRe = RegExp(r'''(https?://[^\s"'<>]+/dl/[^\s"'<>]+)''');
+    for (final match in urlRe.allMatches(html)) {
+      candidates.add(match.group(1)!);
+    }
+    for (final raw in candidates) {
+      final link = raw.replaceAll('&amp;', '&').trim();
+      if (link.isEmpty || link.startsWith('#') || !link.contains('/dl/')) {
+        continue;
+      }
+      try {
+        return _absoluteLinkFromRaw(link);
+      } on StateError {
+        continue;
+      }
+    }
+    return null;
   }
 
   /// Parse a small JSON envelope into a download URL.

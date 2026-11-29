@@ -81,6 +81,30 @@ void main() {
     expect(await File(savePath).readAsBytes(), epub);
   });
 
+  test('an HTML interstitial carrying the real link is salvaged', () async {
+    final epub = <int>[0x50, 0x4B, 0x03, 0x04, 0x0E, 0x0F];
+    final adapter = _Adapter((options, call) {
+      if (call == 1) {
+        return _body(
+          '<!DOCTYPE html><html><body>'
+              '<a href="/dl/9/tok/book.epub">Download</a>'
+              '</body></html>'
+              .codeUnits,
+          'text/html; charset=utf-8',
+        );
+      }
+      return _body(epub, 'application/epub+zip');
+    });
+    final savePath = '${dir.path}/book.epub';
+    await _api(adapter).downloadBook('7', 'abcdef', savePath);
+    expect(adapter.requests, hasLength(2));
+    expect(
+      adapter.requests[1].uri.toString(),
+      'https://mirror.test/dl/9/tok/book.epub',
+    );
+    expect(await File(savePath).readAsBytes(), epub);
+  });
+
   test('an HTML wall is rejected, not cached as the book', () async {
     final adapter = _Adapter(
       (options, call) => _body(
@@ -114,6 +138,28 @@ void main() {
         ),
       ),
     );
+  });
+
+  test('a JSON envelope labelled text/html still resolves', () async {
+    final epub = <int>[0x50, 0x4B, 0x03, 0x04, 0x0C, 0x0D];
+    final adapter = _Adapter((options, call) {
+      if (call == 1) {
+        // Real mirrors answer the link envelope as text/html.
+        return _body(
+          '{"downloadLink":"/dl/1/seed/book.epub"}'.codeUnits,
+          'text/html; charset=utf-8',
+        );
+      }
+      return _body(epub, 'application/epub+zip');
+    });
+    final savePath = '${dir.path}/book.epub';
+    await _api(adapter).downloadBook('7', 'abcdef', savePath);
+    expect(adapter.requests, hasLength(2));
+    expect(
+      adapter.requests[1].uri.toString(),
+      'https://mirror.test/dl/1/seed/book.epub',
+    );
+    expect(await File(savePath).readAsBytes(), epub);
   });
 
   test('a mislabeled JSON envelope is still recognised', () async {
