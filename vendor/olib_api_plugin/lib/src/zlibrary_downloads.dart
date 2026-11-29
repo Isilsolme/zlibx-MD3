@@ -241,13 +241,21 @@ mixin ZLibraryDownloads on ZLibraryApiBase {
       try {
         final decoded = jsonDecode(body);
         if (decoded is Map<String, dynamic>) {
+          // The endpoint answers a perfectly valid-looking envelope with
+          // allowDownload: 0 when this account/copy may not download;
+          // taking a URL out of it would hand the engine an unrelated
+          // page (and later store it as the book).
+          final allow =
+              decoded['allowDownload'] ?? decoded['allow_download'];
+          if (allow == 0 || allow == '0' || allow == false) {
+            final err =
+                (decoded['error'] ?? decoded['message'] ?? decoded['reason'])
+                    ?.toString();
+            throw StateError(err ?? 'this copy is not downloadable');
+          }
           final link = _findLink(decoded);
           if (link != null && link.isNotEmpty) {
-            final uri = Uri.tryParse(link);
-            if (uri != null && uri.hasScheme && uri.scheme != 'https') {
-              throw StateError('download link is not https');
-            }
-            return link.startsWith('/') ? '$_base$link' : link;
+            return _absoluteLinkFromRaw(link);
           }
           final err = (decoded['error'] ?? decoded['message'])?.toString();
           throw StateError(err ?? 'no download link in file response');
@@ -261,6 +269,14 @@ mixin ZLibraryDownloads on ZLibraryApiBase {
         // body into memory for nothing).
         final contentType =
             res.headers.value(HttpHeaders.contentTypeHeader) ?? '';
+        final trimmed = body.trimLeft();
+        if (trimmed.startsWith('{')) {
+          // A JSON envelope that did not parse (truncated, mixed with an
+          // error page) must not be mistaken for the file stream.
+          throw StateError(
+            'file response looked like JSON but did not parse',
+          );
+        }
         if (res.statusCode == 200 &&
             !contentType.toLowerCase().contains('text/html')) {
           return '$_base$path';
@@ -278,6 +294,25 @@ mixin ZLibraryDownloads on ZLibraryApiBase {
         e,
       ).error ?? 'download link lookup failed');
     }
+  }
+
+  /// Turn whatever the file endpoint handed back into an absolute https
+  /// URL. Mirrors answer a path (`/dl/1/x`), a path without the leading
+  /// slash (`dl/1/x`), a protocol-relative URL (`//cdn/x`) or a full one.
+  /// Only accepting a leading `/` made the first two unusable downstream:
+  /// the engine joined them against the host again and 404'd, or stored the
+  /// error page as the book.
+  String _absoluteLinkFromRaw(String raw) {
+    final link = raw.trim();
+    final uri = Uri.tryParse(link);
+    if (uri != null && uri.hasScheme) {
+      if (uri.scheme != 'https') {
+        throw StateError('download link is not https');
+      }
+      return link;
+    }
+    if (link.startsWith('//')) return 'https:$link';
+    return '$_base/${link.replaceFirst(RegExp(r'^/+'), '')}';
   }
 
   static String? _findLink(Map<String, dynamic> json) {
