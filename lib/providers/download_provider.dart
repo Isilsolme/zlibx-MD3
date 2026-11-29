@@ -41,6 +41,14 @@ abstract class _DownloadNotifierBase extends Notifier<List<DownloadTask>> {
   StorageService get _storage => ref.read(storageServiceProvider);
   final Map<String, CancelToken> _cancelTokens = {};
 
+  /// Task ids the user deleted while a round was still finalizing. The
+  /// finalize tail awaits (publish, history write) for a while after the
+  /// bytes are complete, and it must not resurrect a removed task's file
+  /// or history row — that was the "I deleted it and it came back" bug.
+  final Set<String> _removedIds = {};
+
+  bool _isRemoved(String id) => _removedIds.contains(id);
+
   /// Throttle for progress ticks: Dio can fire dozens of callbacks per
   /// second, and every publish rebuilds the whole task list for every
   /// listener. A tick is published only when progress moved >= 1% or
@@ -93,6 +101,7 @@ abstract class _DownloadNotifierBase extends Notifier<List<DownloadTask>> {
     final token = _cancelTokens[id];
     if (token == null) return;
     token.cancel();
+    _cancelTokens.remove(id);
     _updateTask(id, (t) => t.copyWith(status: DownloadStatus.cancelled));
     _clearProgressThrottle(id);
   }
@@ -110,6 +119,8 @@ abstract class _DownloadNotifierBase extends Notifier<List<DownloadTask>> {
 
   /// Remove task and delete file
   Future<void> removeTask(String id) async {
+    // Mark before the first await: the finalize tail may resume in between.
+    _removedIds.add(id);
     cancelDownload(id);
     // Idempotent delete: the task may already be gone (double tap on the
     // menu, history cleanup racing the UI). A missing task used to throw
@@ -117,6 +128,12 @@ abstract class _DownloadNotifierBase extends Notifier<List<DownloadTask>> {
     final matches = state.where((t) => t.id == id).toList();
     if (matches.isEmpty) return;
     final task = matches.first;
+
+    // Staging traces: a failed/cancelled task has no filePath, so the
+    // published-file delete below cannot reach its .part bytes, the
+    // ResumableDownloader .meta or the pending-URI sidecar. Nothing else
+    // ever cleans them either — they leaked until the app was uninstalled.
+    await _deleteStagingTraces(task);
 
     // Delete file if exists (content:// URIs via ContentResolver).
     if (task.filePath != null) {
@@ -132,6 +149,11 @@ abstract class _DownloadNotifierBase extends Notifier<List<DownloadTask>> {
     _lastPersistAt = null;
     _persistSoon();
   }
+
+  /// Gap-filler for a cancelled/failed task's on-disk staging. The base
+  /// implementation has nothing to add (tasks without a part path), the
+  /// engine mixin knows the path conventions.
+  Future<void> _deleteStagingTraces(DownloadTask task) async {}
 
   /// Rebuilds tasks whose bytes survived a process kill. A record is only
   /// resurrected when its .part file (or a MediaStore pending sidecar)

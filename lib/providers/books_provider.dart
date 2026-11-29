@@ -662,6 +662,12 @@ final recentBooksProvider = FutureProvider<List<Book>>((ref) async {
 // ── Saved Books ─────────────────────────────────────────────────────
 
 class SavedBooksNotifier extends Notifier<AsyncValue<List<Book>>> {
+  /// Load generation. A slower earlier load (a refresh that raced an
+  /// account switch or a second refresh) used to finish last and overwrite
+  /// the newer list — including with the previous account's books. Each
+  /// load takes a number and only the newest one may publish.
+  int _generation = 0;
+
   // Getters, not `late final` fields: ref.invalidate (account switch, line
   // change, logout) re-runs build() on the SAME notifier instance, and a
   // second assignment to a late final throws LateInitializationError, which
@@ -685,6 +691,9 @@ class SavedBooksNotifier extends Notifier<AsyncValue<List<Book>>> {
     // 夭折、provider 永远卡在 loading——冷启动图书馆无限转圈就是
     // 这么来的。`stateOrNull` 在未初始化时返回 null 而不抛，正是
     // Riverpod 给 build 期读 state 的写法；初始化之后和 `state` 等价。
+    // A superseded load (older await resuming after a newer one started)
+    // must not publish data or an error.
+    final generation = ++_generation;
     final hadData = stateOrNull?.valueOrNull != null;
     if (!silent) state = const AsyncValue.loading();
 
@@ -694,6 +703,7 @@ class SavedBooksNotifier extends Notifier<AsyncValue<List<Book>>> {
       final seen = <int>{};
       for (var page = 1; page <= 100; page++) {
         final response = await _api.getUserSaved(page: page, limit: pageSize);
+        if (generation != _generation) return;
         if (!response.success) {
           throw StateError(response.error ?? 'Could not load saved books');
         }
@@ -711,8 +721,11 @@ class SavedBooksNotifier extends Notifier<AsyncValue<List<Book>>> {
           break;
         }
       }
+      if (generation != _generation) return;
       state = AsyncValue.data(books);
     } catch (e, stack) {
+      // A superseded load must not publish its failure either.
+      if (generation != _generation) return;
       // 静默对账失败：已有列表是乐观更新后的正确内容，别用 error 覆盖它。
       if (silent && hadData) return;
       state = AsyncValue.error(e, stack);

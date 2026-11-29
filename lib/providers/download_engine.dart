@@ -16,6 +16,9 @@ mixin _DownloadEngineMixin on _DownloadPathsMixin {
     Map<String, String>? presetHeaders,
   }) async {
     final id = book.id.toString();
+    // A fresh download of the same book must not inherit an earlier
+    // removal mark, or its finalize tail would delete its own result.
+    _removedIds.remove(id);
 
     // Check if already downloading
     if (state.any(
@@ -206,6 +209,13 @@ mixin _DownloadEngineMixin on _DownloadPathsMixin {
         }
       }
 
+      if (_isRemoved(id)) {
+        // The task was deleted while the publish tail was running: drop
+        // the file we just published and leave history untouched.
+        await MediaStoreFiles.delete(recordedPath);
+        return;
+      }
+
       // Save to download history (with cover and extension for persistence)
       await _storage.addToDownloadHistory(
         book.id.toString(),
@@ -215,6 +225,13 @@ mixin _DownloadEngineMixin on _DownloadPathsMixin {
         cover: book.cover,
         extension: book.extension,
       );
+      if (_isRemoved(id)) {
+        // Deleted while the history write was in flight: undo the row and
+        // the file, otherwise a deleted download reappears after restart.
+        await _storage.removeFromDownloadHistory(id);
+        await MediaStoreFiles.delete(recordedPath);
+        return;
+      }
       _updateTask(
         id,
         (t) => t.copyWith(
@@ -353,6 +370,51 @@ mixin _DownloadEngineMixin on _DownloadPathsMixin {
         tag: 'download_provider',
       );
       return false;
+    }
+  }
+  /// Delete every on-disk (and MediaStore) trace a removed task may have
+  /// left behind. A failed or cancelled task never gets a filePath, so the
+  /// published-file delete in `removeTask` cannot reach its `.part` bytes,
+  /// the `ResumableDownloader` `.meta` or the pending-URI sidecar — they
+  /// used to stay on disk until uninstall (a 200 MB interrupted download
+  /// kept its bytes forever).
+  @override
+  Future<void> _deleteStagingTraces(DownloadTask task) async {
+    final candidates = <String>{};
+    final partPath = task.partPath;
+    if (partPath != null && partPath.isNotEmpty) candidates.add(partPath);
+    try {
+      final finalPath =
+          '${await _resolveSaveDir()}/${_buildSafeFileName(task.book)}';
+      candidates.add('$finalPath.part');
+    } catch (error) {
+      logIgnored('download_staging_path', error);
+    }
+    for (final path in candidates) {
+      final sidecar = File(PendingUriWriter.statePathFor(path));
+      String? pendingUri;
+      try {
+        if (await sidecar.exists()) {
+          final decoded = jsonDecode(await sidecar.readAsString());
+          final uri = decoded is Map ? decoded['uri'] : null;
+          if (uri is String && uri.isNotEmpty) pendingUri = uri;
+        }
+      } catch (error) {
+        logIgnored('download_staging_sidecar', error);
+      }
+      await _deletePartial(path);
+      try {
+        if (await sidecar.exists()) await sidecar.delete();
+      } catch (error) {
+        logIgnored('download_staging_sidecar', error);
+      }
+      if (pendingUri != null) {
+        try {
+          await MediaStoreFiles.abortPendingDownload(pendingUri);
+        } catch (error) {
+          logIgnored('download_pending_abort', error);
+        }
+      }
     }
   }
 }

@@ -51,7 +51,28 @@ mixin ZLibraryAuth on ZLibraryApiBase {
   }
 
   void _learnSession(Map<String, dynamic> json, List<String> setCookie) {
-    // From Set-Cookie headers first (the server's own session values).
+    // Adopt a pair from any source, lowest priority first; each source only
+    // overwrites with a non-empty value so an empty alias never blanks a
+    // session learned from a better source.
+    void adopt(Object? rawId, Object? rawKey) {
+      final id = rawId?.toString();
+      final key = rawKey?.toString();
+      if (id != null && id.isNotEmpty) _userId = id;
+      if (key != null && key.isNotEmpty) _userKey = key;
+    }
+
+    // 1) The JSON body root. Some mirrors put the session pair at the top
+    // level of the login/profile envelope instead of in a cookie or a
+    // nested user object; missing that used to make a successful login
+    // look like "logged in but unauthenticated" on the next request, which
+    // the app answers by clearing credentials.
+    //    The site spells the key both ways (`remix_userkey` in Set-Cookie,
+    // `remix_user_key` in some eapi envelopes); accept both everywhere.
+    adopt(
+      json['remix_userid'],
+      json['remix_userkey'] ?? json['remix_user_key'],
+    );
+    // 2) Set-Cookie headers (the server's own session values).
     for (final cookie in setCookie) {
       for (final part in cookie.split(';')) {
         final trimmed = part.trim();
@@ -65,17 +86,21 @@ mixin ZLibraryAuth on ZLibraryApiBase {
         final value = trimmed.substring(eq + 1);
         if (value.isEmpty) continue;
         if (name == 'remix_userid') _userId = value;
-        if (name == 'remix_userkey') _userKey = value;
+        if (name == 'remix_userkey' || name == 'remix_user_key') {
+          _userKey = value;
+        }
       }
     }
-    // Then from the user object, which carries the same pair.
+    // 3) The user object, highest priority: it is the pair the server just
+    // authenticated, so it beats anything scraped earlier.
     final userJson = ZLibraryApiBase._userJson(json);
     if (userJson != null) {
-      final id = userJson['id']?.toString();
-      final key = (userJson['remixUserkey'] ?? userJson['remix_userkey'])
-          ?.toString();
-      if (id != null && id.isNotEmpty) _userId = id;
-      if (key != null && key.isNotEmpty) _userKey = key;
+      adopt(
+        userJson['id'],
+        userJson['remixUserkey'] ??
+            userJson['remix_userkey'] ??
+            userJson['remix_user_key'],
+      );
     }
   }
 

@@ -35,4 +35,10 @@ void invalidateAccountScopedProviders(Ref ref) {
   // account's storage.
   ref.invalidate(isBookFavoritedProvider);
   ref.invalidate(historyCoverProvider);
+  // Search state is account- and line-scoped: the query results (and the
+  // selected source's external results) still belong to the account that
+  // ran the search, and the server answers differ per line. Keeping them
+  // showed the previous account's hits after a switch.
+  ref.invalidate(searchProvider);
+  ref.invalidate(externalSearchProvider);
 }
