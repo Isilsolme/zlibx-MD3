@@ -11,6 +11,7 @@ import 'book_comment.dart';
 import 'book_detail_html.dart';
 import 'booklist.dart';
 import 'category.dart';
+import 'diamwall_interceptor.dart';
 import 'download_stats.dart';
 import 'fulltext.dart';
 import 'related_booklists.dart';
@@ -101,7 +102,24 @@ abstract class ZLibraryApiBase {
                 'Accept': 'application/json',
               },
             ),
-          );
+          ) {
+    // The mobile mirror list answers some routes with DiamWall's browser
+    // check (HTTP 503 + a SHA-1 proof-of-work page). The interceptor
+    // solves that page inside Dio in a background isolate and replays the
+    // request once with the clearance cookies, so the app does not have to
+    // open a WebView for it — the WebView path stays as the fallback for
+    // every case the fast path declines. Only the self-built client is
+    // wired: an injected [dio] (tests, callers shipping their own client)
+    // keeps its interceptors untouched.
+    if (dio == null) {
+      _dio.interceptors.add(
+        DiamWallInterceptor(
+          _dio,
+          onSolved: (cookies) => _wallCookies.addAll(cookies),
+        ),
+      );
+    }
+  }
 
   static String _cleanDomain(String domain) {
     var d = domain.trim();
