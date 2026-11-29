@@ -102,11 +102,15 @@ class _BookCardState extends State<BookCard> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           // 1. Cover Image (Expanded)
-                          Expanded(flex: 3, child: _buildFullCover()),
+                          // Give the info block a little more room than the
+                          // old 3:2 split: a two-line title on a narrow phone
+                          // was squeezed to one-and-a-half lines and the
+                          // second line came out clipped.
+                          Expanded(flex: 5, child: _buildFullCover()),
 
                           // 2. Info Content
                           Expanded(
-                            flex: 2,
+                            flex: 4,
                             child: widget.searchResult
                                 ? _buildSearchInfo()
                                 : Padding(
