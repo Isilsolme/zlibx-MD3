@@ -353,6 +353,7 @@
     }
   },
   "loginUseZsiteAccount": "Please login with your z-site account",
+  "loadMore": "Load more",
   "loginCookieImport": "Use a site cookie",
   "copyPath": "Copy path",
   "copyPathDone": "Path copied",

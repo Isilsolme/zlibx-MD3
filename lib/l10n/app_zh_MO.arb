@@ -353,6 +353,7 @@
     }
   },
   "loginUseZsiteAccount": "請使用 z站 官網帳號登入",
+  "loadMore": "載入更多",
   "loginCookieImport": "使用站點 Cookie 登入",
   "copyPath": "複製路徑",
   "copyPathDone": "路徑已複製",

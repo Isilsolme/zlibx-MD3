@@ -38,22 +38,16 @@ class _BooklistDetailScreenState extends ConsumerState<BooklistDetailScreen> {
   late final _provider = booklistDetailControllerProvider(widget.args);
 
   @override
-  void initState() {
-    super.initState();
-    _scrollController.addListener(_onScroll);
-  }
-
-  @override
   void dispose() {
     _scrollController.dispose();
     super.dispose();
   }
 
-  void _onScroll() {
-    if (_scrollController.position.extentAfter < 300) {
-      ref.read(_provider.notifier).loadMore();
-    }
-  }
+  // Page 2+ loads on an explicit button instead of on scroll: on a walled
+  // line the automatic trigger hammered the same failing page every time
+  // the user reached the bottom, and a page-level failure replaced the
+  // books already loaded with an error screen. The button lets the user
+  // decide, and a failure keeps the loaded rows.
 
   /// Remove one book from this (own) list: confirm first, then the
   /// controller's optimistic removal; on failure the book is restored
@@ -280,7 +274,20 @@ class _BooklistDetailScreenState extends ConsumerState<BooklistDetailScreen> {
         ),
       ),
       if (state.isLoadingMore)
-        const SliverToBoxAdapter(child: LoadingWidget.more()),
+        const SliverToBoxAdapter(child: LoadingWidget.more())
+      else if (state.hasMore && state.books.isNotEmpty)
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: Center(
+              child: OutlinedButton.icon(
+                onPressed: () => ref.read(_provider.notifier).loadMore(),
+                icon: const Icon(Icons.expand_more),
+                label: Text(AppLocalizations.of(context)!.loadMore),
+              ),
+            ),
+          ),
+        ),
     ];
   }
 }

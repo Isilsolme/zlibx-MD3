@@ -353,6 +353,7 @@
     }
   },
   "loginUseZsiteAccount": "请使用 z站 官网账号登录",
+  "loadMore": "加载更多",
   "loginCookieImport": "使用站点 Cookie 登录",
   "copyPath": "复制路径",
   "copyPathDone": "路径已复制",

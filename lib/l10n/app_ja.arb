@@ -353,6 +353,7 @@
     }
   },
   "loginUseZsiteAccount": "Z-Libraryの公式アカウントでログインしてください",
+  "loadMore": "もっと読み込む",
   "loginCookieImport": "サイトの Cookie でログイン",
   "copyPath": "パスをコピー",
   "copyPathDone": "パスをコピーしました",
