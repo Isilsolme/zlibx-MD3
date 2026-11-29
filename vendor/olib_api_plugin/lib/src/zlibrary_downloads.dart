@@ -41,7 +41,12 @@ mixin ZLibraryDownloads on ZLibraryApiBase {
     String? title,
     PendingDownloadWriter? pendingWriter,
   }) async {
-    var link = await _resolveDownloadLink(bookId, hash, title: title);
+    var link = await _resolveDownloadLink(
+      bookId,
+      hash,
+      title: title,
+      cancelToken: cancelToken,
+    );
     var headers = Map<String, String>.from(_headers);
     if (Uri.parse(link).host != Uri.parse(_base).host) {
       headers.remove('Cookie');
@@ -228,9 +233,10 @@ mixin ZLibraryDownloads on ZLibraryApiBase {
     String bookId,
     String hash, {
     String? title,
+    CancelToken? cancelToken,
   }) async {
     try {
-      return await _fetchDownloadLink(bookId, hash);
+      return await _fetchDownloadLink(bookId, hash, cancelToken: cancelToken);
     } on StateError catch (e) {
       // Same short-hash trap as getBookInfo: the file endpoint
       // rejects a webpage short hash with "Invalid hash". Resolve the
@@ -240,81 +246,194 @@ mixin ZLibraryDownloads on ZLibraryApiBase {
           ZLibraryApiBase._isInvalidHashError(e.message.toString())) {
         final resolved = await resolveEapiHash(bookId, title);
         if (resolved != null && resolved != hash) {
-          return _fetchDownloadLink(bookId, resolved);
+          return _fetchDownloadLink(
+            bookId,
+            resolved,
+            cancelToken: cancelToken,
+          );
         }
       }
       rethrow;
     }
   }
 
-  Future<String> _fetchDownloadLink(String bookId, String hash) async {
+  /// Upper bound for a link envelope. Real answers are a few hundred
+  /// bytes; anything larger is the file itself, which must not be pulled
+  /// here.
+  static const int _linkEnvelopeMaxBytes = 256 * 1024;
+
+  /// Resolve the file endpoint's answer to a download URL.
+  ///
+  /// The endpoint answers either a small JSON envelope (link / error /
+  /// allowDownload) or the file body itself. This used to be read as a
+  /// plain String, so every download transferred the whole book once for
+  /// the probe and then again for the real download: a big PDF cost
+  /// hundreds of MB of traffic and an OOM risk, and tapping download sat
+  /// waiting before the progress bar even appeared. Now the answer is
+  /// streamed: a bounded prefix decides whether it is an envelope or the
+  /// file, and a file answer cancels the transfer after that prefix.
+  Future<String> _fetchDownloadLink(
+    String bookId,
+    String hash, {
+    CancelToken? cancelToken,
+  }) async {
     final path = '/eapi/book/$bookId/$hash/file';
+    final probe = CancelToken();
+    if (cancelToken != null) {
+      if (cancelToken.isCancelled) probe.cancel('user cancelled');
+      unawaited(cancelToken.whenCancel.then((_) {
+        if (!probe.isCancelled) probe.cancel('user cancelled');
+      }));
+    }
     try {
-      final res = await _dio.get<String>(
+      final res = await _dio.get<ResponseBody>(
         '$_base$path',
         options: Options(
           headers: _headers,
-          responseType: ResponseType.plain,
+          responseType: ResponseType.stream,
           followRedirects: false,
         ),
+        cancelToken: probe,
       );
-      final body = res.data ?? '';
-      try {
-        final decoded = jsonDecode(body);
-        if (decoded is Map<String, dynamic>) {
-          // The endpoint answers a perfectly valid-looking envelope with
-          // allowDownload: 0 when this account/copy may not download;
-          // taking a URL out of it would hand the engine an unrelated
-          // page (and later store it as the book).
-          final allow =
-              decoded['allowDownload'] ?? decoded['allow_download'];
-          if (allow == 0 || allow == '0' || allow == false) {
-            final err =
-                (decoded['error'] ?? decoded['message'] ?? decoded['reason'])
-                    ?.toString();
-            throw StateError(err ?? 'this copy is not downloadable');
-          }
-          final link = _findLink(decoded);
-          if (link != null && link.isNotEmpty) {
-            return _absoluteLinkFromRaw(link);
-          }
-          final err = (decoded['error'] ?? decoded['message'])?.toString();
-          throw StateError(err ?? 'no download link in file response');
+      final status = res.statusCode ?? 0;
+      final contentType =
+          (res.headers.value(HttpHeaders.contentTypeHeader) ?? '')
+              .toLowerCase();
+      final body = res.data;
+      // A redirect: hand the target to the download hop loop.
+      if (status >= 300 && status < 400) {
+        final location = res.headers.value(HttpHeaders.locationHeader);
+        await _discardProbeBody(body, probe);
+        final target = location?.trim() ?? '';
+        if (target.isEmpty) {
+          throw StateError('file endpoint redirected without a Location');
         }
-      } on FormatException {
-        // Not JSON: the endpoint itself streams the file — but only if
-        // the payload really is a binary/ebook response. An HTML answer
-        // is a wall or error page: treating it as a "file stream" makes
-        // downloadBook fetch the same page a second time and save the
-        // HTML as the book (and this request already pulled the whole
-        // body into memory for nothing).
-        final contentType =
-            res.headers.value(HttpHeaders.contentTypeHeader) ?? '';
-        final trimmed = body.trimLeft();
-        if (trimmed.startsWith('{')) {
-          // A JSON envelope that did not parse (truncated, mixed with an
-          // error page) must not be mistaken for the file stream.
-          throw StateError(
-            'file response looked like JSON but did not parse',
-          );
-        }
-        if (res.statusCode == 200 &&
-            !contentType.toLowerCase().contains('text/html')) {
-          return '$_base$path';
-        }
+        return _absoluteLinkFromRaw(target);
+      }
+      if (body == null) {
+        throw StateError('file endpoint answered HTTP $status with no body');
+      }
+      // Do not trust Content-Type on its own: mirrors mislabel a JSON
+      // envelope as octet-stream, and a wall page can arrive with a
+      // generic type — the first bytes decide.
+      final (prefix, complete) =
+          await _readBoundedProbe(body, _linkEnvelopeMaxBytes, probe);
+      final text = utf8.decode(prefix, allowMalformed: true);
+      final trimmed = text.trimLeft();
+      final lower = trimmed.toLowerCase();
+      if (contentType.contains('text/html') ||
+          lower.startsWith('<!doctype html') ||
+          lower.startsWith('<html')) {
         throw StateError(
-          'file endpoint answered HTTP ${res.statusCode} '
-          '(${contentType.isEmpty ? 'no content-type' : contentType}) '
-          'instead of JSON or a file stream',
+          'file endpoint answered an HTML page '
+          '(HTTP $status, content-type '
+          '${contentType.isEmpty ? 'none' : contentType}) — the mirror is '
+          'likely serving a challenge or error page',
         );
       }
-      throw StateError('no download link in file response');
+      if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+        if (!complete) {
+          throw StateError(
+            'file endpoint answer is too large to be a link envelope',
+          );
+        }
+        return _linkFromEnvelope(trimmed);
+      }
+      // The endpoint is streaming the file itself: drop the probe transfer
+      // and let the download engine request it again with progress/Range.
+      if (prefix.isEmpty) {
+        throw StateError('file endpoint returned an empty body (HTTP $status)');
+      }
+      probe.cancel('probe complete');
+      return '$_base$path';
     } on DioException catch (e) {
       if (e.type == DioExceptionType.cancel) rethrow;
-      throw StateError(_fromError(
-        e,
-      ).error ?? 'download link lookup failed');
+      throw StateError(_fromError(e).error ?? 'download link lookup failed');
     }
+  }
+
+  /// Parse a small JSON envelope into a download URL.
+  String _linkFromEnvelope(String text) {
+    final Map<String, dynamic> decoded;
+    try {
+      final raw = jsonDecode(text);
+      if (raw is! Map<String, dynamic>) {
+        throw StateError('file endpoint answer is not a JSON object');
+      }
+      decoded = raw;
+    } on FormatException {
+      throw StateError(
+        'file endpoint answer looked like JSON but did not parse',
+      );
+    }
+    // The endpoint answers a perfectly valid-looking envelope with
+    // allowDownload: 0 when this account/copy may not download; taking a
+    // URL out of it would hand the engine an unrelated page.
+    final allow = decoded['allowDownload'] ?? decoded['allow_download'];
+    if (allow == 0 || allow == '0' || allow == false) {
+      final err = (decoded['error'] ?? decoded['message'] ?? decoded['reason'])
+          ?.toString();
+      throw StateError(err ?? 'this copy is not downloadable');
+    }
+    final link = _findLink(decoded);
+    if (link != null && link.isNotEmpty) return _absoluteLinkFromRaw(link);
+    final err = (decoded['error'] ?? decoded['message'])?.toString();
+    throw StateError(err ?? 'no download link in file response');
+  }
+
+  /// Read at most [maxBytes] of [body]; returns the bytes and whether the
+  /// body ended inside the cap. Cancels [probe] when the cap is reached, so
+  /// a file answer is never transferred past the sniffing window.
+  static Future<(List<int>, bool)> _readBoundedProbe(
+    ResponseBody body,
+    int maxBytes,
+    CancelToken probe,
+  ) async {
+    final bytes = <int>[];
+    final done = Completer<(List<int>, bool)>();
+    var capped = false;
+    late StreamSubscription<Uint8List> subscription;
+    subscription = body.stream.listen(
+      (chunk) {
+        if (capped) return;
+        bytes.addAll(chunk);
+        if (bytes.length >= maxBytes) {
+          capped = true;
+          probe.cancel('probe cap reached');
+          if (!done.isCompleted) done.complete((bytes, false));
+        }
+      },
+      onDone: () {
+        if (!done.isCompleted) done.complete((bytes, true));
+      },
+      onError: (Object error, StackTrace stackTrace) {
+        if (!done.isCompleted) done.completeError(error, stackTrace);
+      },
+      cancelOnError: true,
+    );
+    try {
+      return await done.future.timeout(const Duration(seconds: 20));
+    } on TimeoutException {
+      probe.cancel('probe timeout');
+      if (!done.isCompleted) done.complete((bytes, false));
+      return (bytes, false);
+    } finally {
+      await subscription.cancel();
+    }
+  }
+
+  /// Drain a tiny redirect body; the token aborts whatever is left.
+  static Future<void> _discardProbeBody(
+    ResponseBody? body,
+    CancelToken probe,
+  ) async {
+    if (body == null) return;
+    try {
+      await body.stream.drain<void>().timeout(const Duration(seconds: 5));
+    } catch (_) {
+      // Best effort: probe.cancel() below aborts the connection.
+    }
+    probe.cancel('done with body');
   }
 
   /// Turn whatever the file endpoint handed back into an absolute https
