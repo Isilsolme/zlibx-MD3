@@ -108,6 +108,7 @@ mixin ZLibraryDownloads on ZLibraryApiBase {
             ? await file.length()
             : 0;
     final reqHeaders = Map<String, String>.from(headers);
+    reqHeaders['Accept-Encoding'] = 'identity';
     if (start > 0) reqHeaders['Range'] = 'bytes=$start-';
     final res = await _dio.get<ResponseBody>(
       link,
@@ -129,6 +130,16 @@ mixin ZLibraryDownloads on ZLibraryApiBase {
     }
     if (code == 416 && start > 0) {
       await res.data?.stream.drain<void>();
+      // Complete file already on disk (interrupted before publishing): the
+      // unsatisfiable Range with total == our offset means nothing is left.
+      final cr = res.headers.value('content-range') ?? '';
+      final totalMatch = RegExp(r'bytes\s+\*/(\d+)').firstMatch(cr);
+      final total = totalMatch == null
+          ? null
+          : int.tryParse(totalMatch.group(1)!);
+      if (total != null && total == start) {
+        return res;
+      }
       if (pendingWriter != null) {
         // Recreate the pending entry empty; the recursive call then
         // restarts with start == 0 and no Range header.
@@ -205,6 +216,15 @@ mixin ZLibraryDownloads on ZLibraryApiBase {
                 'the partial file has the wrong format; delete it and retry',
               );
             }
+          }
+          // A wall/error page can arrive mid-transfer (a mirror that starts
+          // answering HTML at some offset); saving it produced a corrupt
+          // book and the next resume appended after it.
+          if (_looksLikeHtmlChunk(chunk)) {
+            throw DownloadHtmlException(
+              'download answered an HTML page mid-transfer — the mirror is '
+              'likely serving a challenge or error page',
+            );
           }
         }
         if (sink != null) {
@@ -453,6 +473,18 @@ mixin ZLibraryDownloads on ZLibraryApiBase {
     }
     if (link.startsWith('//')) return 'https:$link';
     return '$_base/${link.replaceFirst(RegExp(r'^/+'), '')}';
+  }
+
+  /// True when the first bytes of [chunk] look like an HTML document.
+  static bool _looksLikeHtmlChunk(List<int> chunk) {
+    final head = utf8
+        .decode(chunk.take(1024).toList(), allowMalformed: true)
+        .trimLeft()
+        .toLowerCase();
+    return head.startsWith('<!doctype html') ||
+        head.startsWith('<html') ||
+        head.startsWith('<head') ||
+        head.startsWith('<title');
   }
 
   static String? _findLink(Map<String, dynamic> json) {

@@ -147,8 +147,15 @@ class SearchNotifier extends Notifier<SearchState> {
         throw StateError(response.error ?? 'Search failed');
       }
 
+      // Dedupe by book id: the eapi paginates over a live index, so the
+      // same book can appear on the next page and would render twice.
+      final seen = state.books.map((book) => book.id).toSet();
+      final merged = [...state.books];
+      for (final book in response.data ?? const <Book>[]) {
+        if (seen.add(book.id)) merged.add(book);
+      }
       state = state.copyWith(
-        books: [...state.books, ...response.data ?? []],
+        books: merged,
         currentPage: nextPage,
         isLoadingMore: false,
       );

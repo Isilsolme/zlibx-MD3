@@ -169,6 +169,9 @@ class ResumableDownloader {
         : md5.startChunkedConversion(digestSink);
 
     final reqHeaders = <String, String>{...?headers};
+    // A compressed Range response makes Content-Length and the byte count
+    // disagree: progress and the truncation check would both be wrong.
+    reqHeaders['Accept-Encoding'] = 'identity';
     if (start > 0) {
       reqHeaders['Range'] = 'bytes=$start-';
       reqHeaders['If-Range'] = validator!;
@@ -189,6 +192,20 @@ class ResumableDownloader {
     final code = res.statusCode ?? 0;
     if (code == 416) {
       await res.data?.stream.drain<void>();
+      // Unsatisfiable Range can mean "our partial is already the whole
+      // file" (the process died between finishing the bytes and publishing).
+      // Content-Range: bytes */N names the true size; when N == our offset
+      // there is nothing left to download, so keep the bytes instead of
+      // truncating and re-downloading the whole book.
+      final cr = res.headers.value('content-range') ?? '';
+      final totalMatch = RegExp(r'bytes\s+\*/(\d+)').firstMatch(cr);
+      final total = totalMatch == null
+          ? null
+          : int.tryParse(totalMatch.group(1)!);
+      if (start > 0 && total != null && total == start) {
+        if (await meta.exists()) await meta.delete();
+        return true;
+      }
       if (pendingWriter != null) {
         if (!await pendingWriter.reset()) {
           throw const DownloadContentException(
@@ -285,15 +302,24 @@ class ResumableDownloader {
     IOSink? sink;
     var received = base;
     var firstChunk = true;
+    var lastFlush = 0;
+    Object? closeError;
     try {
       await for (final chunk in body.stream) {
         if (firstChunk) {
           firstChunk = false;
           // A fresh body that is really an HTML page (mislabelled
           // Content-Type) must not touch the disk.
-          if (!resumed && looksLikeHtml(chunk)) {
-            throw const DownloadContentException(
-              'download body is an HTML page, not a book file',
+          if (looksLikeHtml(chunk)) {
+            // A wall/error page can arrive mid-resume too (the mirror starts
+            // answering HTML at some offset); appending it to the .part
+            // corrupted the book. The exception type makes the engine
+            // discard the partial and start over.
+            throw DownloadContentException(
+              resumed
+                  ? 'resumed download answered an HTML page; the partial '
+                      'file was discarded'
+                  : 'download body is an HTML page, not a book file',
             );
           }
           // Wrong binary under the right name, or a resumed prefix that
@@ -333,10 +359,27 @@ class ResumableDownloader {
         }
         digestInput?.add(chunk);
         received += chunk.length;
+        // Backpressure: a fast mirror into a slow disk used to buffer the
+        // whole book in memory. Flush every 4 MB of written bytes.
+        if (sink != null && received - lastFlush >= 4 * 1024 * 1024) {
+          await sink.flush();
+          lastFlush = received;
+        }
         onProgress?.call(received, total);
       }
     } finally {
-      await sink?.close();
+      if (sink != null) {
+        try {
+          await sink.close();
+        } catch (error) {
+          // A close failure means the tail never reached the disk; report
+          // it instead of publishing a file that looks complete.
+          closeError = error;
+        }
+      }
+    }
+    if (closeError != null) {
+      throw StateError('could not finish writing the download: $closeError');
     }
     if (firstChunk && !resumed) {
       // Empty body: make sure a stale partial prefix does not survive.

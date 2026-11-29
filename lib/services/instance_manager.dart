@@ -118,6 +118,18 @@ class InstanceManager {
   /// re-reads from the store.
   final Map<String, Map<String, List<String>>> _hostMapCache = {};
 
+  /// Serializes the read-modify-write of the host maps. Two quick toggles
+  /// (or a toggle racing a drag) used to read the same old map and the
+  /// later write silently undid the earlier one, so a mirror the user just
+  /// switched off came back.
+  Future<void> _writeChain = Future<void>.value();
+
+  Future<T> _runSerialized<T>(Future<T> Function() action) {
+    final result = _writeChain.then((_) => action());
+    _writeChain = result.then<void>((_) {}, onError: (Object _) {});
+    return result;
+  }
+
   Future<Map<String, List<String>>> _readHostMap(String key) async {
     final cached = _hostMapCache[key];
     if (cached != null) return _copyHostMap(cached);
@@ -161,7 +173,8 @@ class InstanceManager {
     return (map[service.name] ?? const []).toSet();
   }
 
-  Future<void> setEnabled(MirrorService service, String host, bool enabled) async {
+  Future<void> setEnabled(MirrorService service, String host, bool enabled) =>
+      _runSerialized(() async {
     final map = await _readHostMap(_disabledKey);
     final list = map[service.name] ?? <String>[];
     if (enabled) {
@@ -173,7 +186,7 @@ class InstanceManager {
     await _writeHostMap(_disabledKey, map);
     _logger.info(enabled ? 'Mirror enabled' : 'Mirror disabled',
         tag: 'InstanceManager', metadata: {'host': host});
-  }
+      });
 
   /// The user's manual order for [service] (host list, first = preferred).
   Future<List<String>> manualOrder(MirrorService service) async {
@@ -183,15 +196,17 @@ class InstanceManager {
 
   /// Pins the full manual order for a service; hosts not in [hosts] fall
   /// back to their auto position.
-  Future<void> setManualOrder(MirrorService service, List<String> hosts) async {
+  Future<void> setManualOrder(MirrorService service, List<String> hosts) =>
+      _runSerialized(() async {
     final map = await _readHostMap(_orderKey);
     map[service.name] = hosts;
     await _writeHostMap(_orderKey, map);
-  }
+      });
 
   /// Moves [host] one slot up or down in the manual order, materialising
   /// the current order first so a drag works the way the user sees it.
-  Future<void> move(MirrorService service, String host, int delta) async {
+  Future<void> move(MirrorService service, String host, int delta) =>
+      _runSerialized(() async {
     final current = await instances(service);
     final hosts = current.map((v) => v.host).toList();
     final index = hosts.indexOf(host);
@@ -201,7 +216,7 @@ class InstanceManager {
     hosts.removeAt(index);
     hosts.insert(target, host);
     await setManualOrder(service, hosts);
-  }
+      });
 
   // ------------------------------------------------------------------
   // The mirror list itself.
