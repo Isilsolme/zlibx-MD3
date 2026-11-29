@@ -50,9 +50,38 @@ class MediaStoreFiles {
         return 'application/x-cbr';
       case 'txt':
         return 'text/plain';
+      case 'docx':
+        return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+      case 'doc':
+        return 'application/msword';
+      case 'rtf':
+        return 'application/rtf';
+      case 'zip':
+        return 'application/zip';
+      case 'chm':
+        return 'application/vnd.ms-htmlhelp';
+      case 'lit':
+        return 'application/x-ms-reader';
+      case 'djvu':
+      case 'djv':
+        return 'image/vnd.djvu';
       default:
         return 'application/octet-stream';
     }
+  }
+
+  /// MIME type for a stored path or MediaStore content URI. The display name
+  /// survives in the URI's last segment, so the last dot still names the
+  /// format. Used where the platform would otherwise fall back to
+  /// `*`/`*` (or octet-stream) and no reader claims the file.
+  static String mimeTypeForPath(String? path) {
+    if (path == null || path.isEmpty) return 'application/octet-stream';
+    final clean = path.split('?').first;
+    final dot = clean.lastIndexOf('.');
+    if (dot < 0 || dot == clean.length - 1) {
+      return 'application/octet-stream';
+    }
+    return mimeTypeForExtension(clean.substring(dot + 1));
   }
 
   /// Copy [sourcePath] into the public Downloads/zlibx folder via
@@ -215,7 +244,10 @@ class MediaStoreFiles {
         return false;
       }
     }
-    final result = await OpenFilex.open(location);
+    final result = await OpenFilex.open(
+      location,
+      type: mimeTypeForPath(location),
+    );
     return result.type == ResultType.done;
   }
 

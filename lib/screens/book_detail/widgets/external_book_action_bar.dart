@@ -229,7 +229,10 @@ class _ExternalBookActionBarState
         }
         return;
       }
-      final result = await OpenFilex.open(path);
+      final result = await OpenFilex.open(
+        path,
+        type: MediaStoreFiles.mimeTypeForPath(path),
+      );
       if (result.type != ResultType.done && context.mounted) {
         _toast(
           context,
