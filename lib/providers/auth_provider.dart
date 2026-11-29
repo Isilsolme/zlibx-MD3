@@ -126,10 +126,11 @@ class AuthNotifier extends Notifier<AuthState> {
           // Line is unreachable — keep credentials, suggest switching.
           state = AuthState(user: cachedUser(), lineUnavailable: true);
         } else {
-          // Real auth failure (e.g. invalid token) — drop creds, and make
-          // sure the plugin instance no longer holds the rejected pair.
+          // Real auth failure (e.g. invalid token) — drop THAT account's
+          // creds, and make sure the plugin instance no longer holds the
+          // rejected pair. The other saved accounts keep their sessions.
           _api.clearSession();
-          await _storage.clearCredentials();
+          await _storage.clearAccount(userId);
           if (!_isCurrent(epoch)) return;
           state = AuthState();
         }
@@ -254,6 +255,9 @@ class AuthNotifier extends Notifier<AuthState> {
   }
 
   Future<void> logout() async {
+    // Only this account leaves the device; the other saved accounts keep
+    // their session keys.
+    final accountId = state.user?.id.toString();
     // Kill every in-flight auth flow first: a slow _init/profile fetch
     // must not resurrect the user right after logout.
     _epoch++;
@@ -263,7 +267,7 @@ class AuthNotifier extends Notifier<AuthState> {
     // UI but keeps sending the logged-out account's remix_* cookies on
     // every search/detail call until the process restarts.
     _api.clearSession();
-    await _storage.clearCredentials();
+    await _storage.clearAccount(accountId);
     // Session cookies installed for the online reader live in the WebView
     // cookie store; clear them too so logout really logs out everywhere.
     try {

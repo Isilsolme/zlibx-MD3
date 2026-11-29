@@ -37,10 +37,10 @@ void main() async {
   // TYPE + timestamp (never the message or URL), so nothing sensitive
   // reaches the ring log; Settings can dump it for bug reports.
   FlutterError.onError = (details) {
-    logIgnored('flutter', details.exception);
+    logIgnored('flutter', details.exception, stack: details.stack);
   };
   PlatformDispatcher.instance.onError = (error, stack) {
-    logIgnored('platform', error);
+    logIgnored('platform', error, stack: stack);
     return true;
   };
 

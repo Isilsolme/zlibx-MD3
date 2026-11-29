@@ -31,7 +31,7 @@ void main() {
         isFalse);
   });
 
-  test('family hosts and user-typed custom lines never prompt', () {
+  test('family hosts and user-typed custom lines never prompt', () async {
     expect(MirrorTrust.isConfirmed('z-lib.fm', builtIn: true), isTrue);
     // The default line is a family host: no prompt, even on a fresh
     // install.
@@ -40,6 +40,10 @@ void main() {
     expect(MirrorTrust.isConfirmed('z-library.im', builtIn: true), isTrue);
     expect(MirrorTrust.isConfirmed('reader.z-lib.fm', builtIn: true),
         isTrue);
+    // A non-built-in host nobody typed is no longer trusted silently: the
+    // old rule let a removed/unknown mirror receive the session key.
+    expect(MirrorTrust.isConfirmed('my.own.host', builtIn: false), isFalse);
+    await MirrorTrust.recordCustomEntered('my.own.host');
     expect(MirrorTrust.isConfirmed('my.own.host', builtIn: false), isTrue);
   });
 

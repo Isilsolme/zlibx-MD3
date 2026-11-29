@@ -218,6 +218,8 @@ class DomainNotifier extends Notifier<String> {
   bool setCustomDomain(String domain) {
     final cleanDomain = normalizeCustomDomain(domain);
     if (!isValidCustomDomain(cleanDomain)) return false;
+    // Trust this host silently from now on: the user typed it themselves.
+    MirrorTrust.recordCustomEntered(cleanDomain);
     setDomain(
       cleanDomain,
       reverifySession: isBuiltInDomain(cleanDomain),

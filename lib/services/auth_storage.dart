@@ -137,8 +137,37 @@ class AuthStorage {
     };
   }
 
-  /// Clear all stored credentials, including the saved-accounts list:
-  /// after logout nothing that can log back in may remain on disk.
+  /// Remove one account: drop it from the saved-accounts list and, when it
+  /// is the currently signed-in account, clear the current session keys too.
+  /// Other saved accounts are untouched.
+  ///
+  /// The old clearCredentials() deleted the whole saved-accounts list as
+  /// well, so logging out of one account logged out all of them — that was
+  /// the bug, not a feature. A logout (or a rejected session) only ever
+  /// concerns one account.
+  Future<void> clearAccount(String? userId) async {
+    await _migrateLegacyIfNeeded();
+    if (userId != null && userId.isNotEmpty) {
+      final accounts = await getStoredAccounts();
+      final kept = accounts
+          .where((a) => a['userId']?.toString() != userId)
+          .toList();
+      if (kept.length != accounts.length) {
+        await SecureStorage.write(_keyAccounts, jsonEncode(kept));
+      }
+    }
+    final currentUserId = await SecureStorage.read(_keyUserId);
+    if (userId == null || userId.isEmpty || currentUserId == userId) {
+      await SecureStorage.delete(_keyUserId);
+      await SecureStorage.delete(_keyUserKey);
+      await SecureStorage.delete(_keyUserEmail);
+      await SecureStorage.delete(_keyUserName);
+    }
+  }
+
+  /// Clear ALL stored credentials and the saved-accounts list. Kept for a
+  /// deliberate "remove this device's data" path; ordinary logout uses
+  /// [clearAccount] so the other saved accounts survive.
   Future<void> clearCredentials() async {
     await _migrateLegacyIfNeeded();
     await SecureStorage.delete(_keyUserId);

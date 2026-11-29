@@ -349,8 +349,15 @@ class NetworkError implements Exception {
   // Handle HTTP error status codes
   static NetworkError _handleBadResponse(
       int? statusCode, String? responseData, String? message) {
-    // Check for Cloudflare in response body
-    if (responseData != null && _containsCloudflareMarkers(responseData)) {
+    // Only a challenge status can be a DDoS wall: a plain 404/500 page
+    // that merely mentions cloudflare (a footer, a support link) is not
+    // one, and routing it into the WebView solver hid the real error.
+    final ddosStatus = statusCode == 403 ||
+        statusCode == 503 ||
+        (statusCode != null && statusCode >= 520 && statusCode <= 527);
+    if (responseData != null &&
+        ddosStatus &&
+        _containsCloudflareMarkers(responseData)) {
       return NetworkError(
         type: NetworkErrorType.cloudflareBlock,
         userMessage: "Access blocked by DDoS protection",
@@ -445,9 +452,10 @@ class NetworkError implements Exception {
     // parsed into an empty "no results" instead of an honest error.
     // Without corroboration it is reported as a normal refusal.
 
-    // Check response body for Cloudflare markers
-    final body = response.data?.toString() ?? "";
-    return _containsCloudflareMarkers(body);
+    // NOTE: without a status corroborating a challenge, body markers alone
+    // are not enough: a normal page can mention cloudflare in a footer, and
+    // treating that as a wall sent the caller into the WebView solver.
+    return false;
   }
 
   // Check response body for Cloudflare challenge page markers

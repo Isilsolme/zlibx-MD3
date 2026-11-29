@@ -134,7 +134,8 @@ class UpdateNotifier extends Notifier<UpdateState> {
       // releases fetch keeps running in the background after the
       // check has already fallen back to the cache.
       final cancelToken = CancelToken();
-      final response = await createDio()
+      final updateDio = createDio();
+      final response = await updateDio
           .getUri(
             Uri.parse(UpdateState.releaseApiUrl),
             options: Options(
@@ -153,6 +154,9 @@ class UpdateNotifier extends Notifier<UpdateState> {
               throw TimeoutException('Update check timed out after 10s');
             },
           );
+      // One-shot client: release its connection pool instead of leaving
+      // keep-alive sockets around until the app closes.
+      updateDio.close();
 
       if (response.statusCode != 200) {
         final body = response.data?.toString() ?? '';
@@ -225,7 +229,12 @@ class UpdateNotifier extends Notifier<UpdateState> {
     state = UpdateState(
       latestVersion: latest,
       currentVersion: current,
-      releaseUrl: htmlUrl,
+      // The release page URL comes from the API response; only keep it
+      // when it is an allow-listed https link, like every other link the
+      // dialog can open.
+      releaseUrl: htmlUrl != null && UpdateManifest.isAllowedLink(htmlUrl)
+          ? htmlUrl
+          : null,
       changelog: changelog,
       links: manifest.links,
       droppedLinkCount: manifest.droppedLinkCount,

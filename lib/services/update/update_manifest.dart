@@ -77,7 +77,13 @@ class UpdateManifest {
     return allowedLinkHosts.any((h) => host == h || host.endsWith('.$h'));
   }
   static const _maxNameChars = 20;
-  static final _forceRe = RegExp(r'\[FORCE(_UPDATE)?\]', caseSensitive: false);
+  // Anchored: a release note that merely mentions "[FORCE]" (e.g. "the
+  // [FORCE] marker is gone") used to force-update every old client.
+  static final _forceRe = RegExp(
+    r'^\s*\[FORCE(_UPDATE)?\]\s*$',
+    caseSensitive: false,
+    multiLine: true,
+  );
 
   factory UpdateManifest.parse(String body) {
     String? minVersion;

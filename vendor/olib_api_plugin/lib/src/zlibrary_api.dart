@@ -154,6 +154,11 @@ abstract class ZLibraryApiBase {
 
   Map<String, String> get _headers {
     final h = <String, String>{};
+    // The mobile eapi requires a client source marker on every request:
+    // without `source: android`, POST /eapi/book/search answers HTTP 400
+    // {"success":0,"error":"Access denied"} even with a valid session,
+    // while login / profile / popular are unaffected.
+    h['source'] = 'android';
     final parts = <String>[];
     if (_userId != null && _userKey != null) {
       parts.add('remix_userid=$_userId');
@@ -771,8 +776,14 @@ abstract class ZLibraryApiBase {
   /// rejected — only the hash from an eapi response works. Booklist,
   /// profile and shared books carry only the short hash, so callers
   /// that hit this error resolve the real one with resolveEapiHash.
-  static bool _isInvalidHashError(String? error) =>
-      error != null && error.toLowerCase().contains('invalid hash');
+  static bool _isInvalidHashError(String? error) {
+    if (error == null) return false;
+    final text = error.toLowerCase();
+    // The API localises the error to the mirror's locale: zh mirrors answer
+    // {success:0,error:"无效哈希"}, so an English-only match left the
+    // short-hash retry chain dead on them.
+    return text.contains('invalid hash') || text.contains('无效哈希');
+  }
 
   static Map<String, dynamic>? _userJson(Map<String, dynamic> json) {
     for (final key in const ['user', 'data', 'profile']) {
@@ -846,11 +857,12 @@ abstract class ZLibraryApiBase {
     final res = await search(message: title, limit: 20);
     if (!res.success || res.data == null) return null;
     for (final book in res.data!) {
-      if (book.id.toString() == bookId &&
-          book.hash != null &&
-          book.hash!.isNotEmpty) {
-        return book.hash;
-      }
+      if (book.id.toString() != bookId) continue;
+      final hash = book.hash;
+      // `length == 6` is the eapi-hash shape test: a resolution that stored
+      // a webpage short hash would be replayed forever as the "real" hash,
+      // pinning the book to a call eapi rejects.
+      if (hash != null && hash.length == 6) return hash;
     }
     return null;
   }

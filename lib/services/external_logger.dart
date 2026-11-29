@@ -122,7 +122,17 @@ Dio createDioWithLogging({BaseOptions? options}) {
     ),
   );
   if (kDebugMode) {
-    dio.interceptors.add(LogInterceptor(responseBody: false));
+    // Do not log the request URL or headers: this Dio talks to slum /
+    // LibGen / external search, and the slum participation key travels in
+    // the query string while the Cookie header carries the session.
+    dio.interceptors.add(
+      LogInterceptor(
+        request: false,
+        requestHeader: false,
+        responseHeader: false,
+        responseBody: false,
+      ),
+    );
   }
   return dio;
 }

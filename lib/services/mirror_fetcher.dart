@@ -49,6 +49,13 @@ class MirrorFetcherService {
       // Create a headless webview to load the page
       final webView = HeadlessInAppWebView(
         initialUrlRequest: URLRequest(url: WebUri(url)),
+        // Mirror pages are untrusted third-party content; no local file or
+        // content access, and no mixed content.
+        initialSettings: InAppWebViewSettings(
+          allowFileAccess: false,
+          allowContentAccess: false,
+          mixedContentMode: MixedContentMode.MIXED_CONTENT_NEVER_ALLOW,
+        ),
         onLoadStop: (controller, url) async {
           if (url == null) {
             _logger.warning('URL is null in onLoadStop', tag: 'MirrorFetcher');

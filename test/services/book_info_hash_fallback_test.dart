@@ -21,7 +21,9 @@ import 'package:olib_api_plugin/olib_api_plugin.dart';
 const _title = '你学的数学可能是假的：超简单有趣的数学思维启蒙书';
 const _bookId = '5740686';
 const _shortHash = '5jJwz97pvp';
-const _resolvedHash = 'resolved-eapi-hash';
+// A real eapi hash is six characters; resolveEapiHash only accepts that
+// shape so a webpage short hash cannot be cached as the real one.
+const _resolvedHash = 'a1b2c3';
 
 Map<String, dynamic> _searchPayload({bool includeTarget = true}) {
   final books = <Map<String, dynamic>>[

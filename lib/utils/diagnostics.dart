@@ -21,15 +21,32 @@ class Diagnostics {
 
   static final Queue<String> _entries = Queue<String>();
 
-  /// Records one swallowed failure.
-  static void record(String tag, Object error) {
+  /// Records one swallowed failure. [stack] adds the innermost
+  /// `package:zlibx/` frame (file:line only — never arguments, which can
+  /// carry URLs or cookies).
+  static void record(String tag, Object error, {StackTrace? stack}) {
+    final frame = _innermostFrame(stack);
     final line =
-        '${DateTime.now().toIso8601String()} [$tag] ${error.runtimeType}';
+        '${DateTime.now().toIso8601String()} [$tag] ${error.runtimeType}'
+        '${frame == null ? '' : ' @$frame'}';
     _entries.addLast(line);
     while (_entries.length > maxEntries) {
       _entries.removeFirst();
     }
     if (kDebugMode) debugPrint(line);
+  }
+
+  static String? _innermostFrame(StackTrace? stack) {
+    if (stack == null) return null;
+    String? found;
+    for (final line in stack.toString().split('\n')) {
+      final idx = line.indexOf('package:zlibx/');
+      if (idx < 0) continue;
+      final trimmed = line.substring(idx).trim();
+      final close = trimmed.indexOf(')');
+      found = close > 0 ? trimmed.substring(0, close) : trimmed;
+    }
+    return found;
   }
 
   /// Snapshot, oldest first.
@@ -43,4 +60,5 @@ class Diagnostics {
 }
 
 /// Shorthand used by `catch` blocks that intentionally swallow [error].
-void logIgnored(String tag, Object error) => Diagnostics.record(tag, error);
+void logIgnored(String tag, Object error, {StackTrace? stack}) =>
+    Diagnostics.record(tag, error, stack: stack);

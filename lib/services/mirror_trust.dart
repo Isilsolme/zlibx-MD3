@@ -26,6 +26,12 @@ class MirrorTrust {
 
   static const String _key = 'confirmed_mirror_hosts';
 
+  /// Hosts the user typed in themselves (an explicit, informed choice).
+  /// Only these are trusted without a prompt — a mirror that merely used to
+  /// be on the built-in list (now removed) must not receive credentials
+  /// silently.
+  static const String _customKey = 'custom_mirror_hosts';
+
   static String hostOf(String domain) =>
       domain.trim().toLowerCase().split(':').first;
 
@@ -35,11 +41,29 @@ class MirrorTrust {
     return {for (final v in raw) v.toString()};
   }
 
+  /// Hosts the user typed in as a custom line.
+  static Set<String> customEntered() {
+    final raw = HiveService.settingsBox.get(_customKey);
+    if (raw is! List) return <String>{};
+    return {for (final v in raw) v.toString()};
+  }
+
+  /// Remember that the user typed [domain] themselves.
+  static Future<void> recordCustomEntered(String domain) async {
+    final set = customEntered()..add(hostOf(domain));
+    await HiveService.settingsBox.put(_customKey, set.toList());
+  }
+
   /// [builtIn]: whether [domain] belongs to the built-in mirror list.
   static bool isConfirmed(String domain, {required bool builtIn}) {
     final host = hostOf(domain);
     if (isZlibFamilyHost(host)) return true;
-    if (!builtIn) return true; // user typed it: explicit choice
+    // A URL the user typed is their explicit choice (case-insensitive match
+    // on the stored host). A non-built-in host nobody typed is NOT trusted:
+    // the old `if (!builtIn) return true` let a removed/unknown mirror
+    // receive the password and the session key without a prompt.
+    if (customEntered().contains(host)) return true;
+    if (!builtIn) return false;
     return confirmed().contains(host);
   }
 
@@ -55,9 +79,13 @@ class MirrorTrust {
     final box = HiveService.settingsBox;
     if (box.containsKey(_key)) return;
     final saved = box.get('domain');
-    await box.put(
-      _key,
-      saved is String && saved.isNotEmpty ? [hostOf(saved)] : <String>[],
-    );
+    final host = saved is String && saved.isNotEmpty ? hostOf(saved) : '';
+    await box.put(_key, host.isEmpty ? <String>[] : [host]);
+    // An existing install keeps working on the line it is already on, even
+    // when that line is not on the built-in list any more: it was an
+    // explicit choice made in an older version.
+    if (host.isNotEmpty && !box.containsKey(_customKey)) {
+      await box.put(_customKey, [host]);
+    }
   }
 }

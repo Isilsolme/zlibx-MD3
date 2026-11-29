@@ -247,9 +247,17 @@ class WebviewChallengeSolver {
 
       headless = HeadlessInAppWebView(
         initialUrlRequest: URLRequest(url: WebUri(url)),
+        // This WebView loads third-party mirror / challenge pages, the
+        // least trustworthy content in the app: it gets the same baseline
+        // the reader already uses (no file/content access, no mixed
+        // content), while JavaScript stays on because the challenge needs
+        // it.
         initialSettings: InAppWebViewSettings(
           javaScriptEnabled: true,
           supportZoom: false,
+          allowFileAccess: false,
+          allowContentAccess: false,
+          mixedContentMode: MixedContentMode.MIXED_CONTENT_NEVER_ALLOW,
         ),
         onLoadStop: (controller, loadedUrl) async {
           try {
