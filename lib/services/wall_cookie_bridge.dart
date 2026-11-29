@@ -29,6 +29,28 @@ Future<void> bridgeWallCookies(ZLibraryApi api, String pageUrl) async {
     wall[cookie.name] = cookie.value;
   }
   if (wall.isNotEmpty) api.setWallCookies(wall);
+  // The session pair the solver may have installed for this solve must not
+  // stay in the shared CookieManager: the next (possibly anonymous) solve
+  // would carry the previous account's identity to the mirror. Every
+  // authenticated flow installs it again right before it solves.
+  await clearSessionCookies(pageUrl);
+}
+
+/// Delete the session pair from the WebView cookie jar for [pageUrl]'s host.
+/// Best-effort: the jar may not be initialized, and the clearance cookies
+/// copied by [bridgeWallCookies] are untouched.
+Future<void> clearSessionCookies(String pageUrl) async {
+  final uri = Uri.tryParse(pageUrl);
+  if (uri == null || uri.host.isEmpty) return;
+  final manager = CookieManager.instance();
+  final url = WebUri('https://${uri.host}/');
+  for (final name in const ['remix_userid', 'remix_userkey']) {
+    try {
+      await manager.deleteCookie(url: url, name: name);
+    } catch (_) {
+      // Cookie manager unavailable (tests / web): nothing to clear.
+    }
+  }
 }
 
 /// Install the `remix_userid` / `remix_userkey` session into the

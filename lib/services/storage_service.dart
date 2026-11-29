@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../utils/app_log.dart';
+import '../utils/diagnostics.dart';
 import 'auth_storage.dart';
 import 'hive_service.dart';
 
@@ -227,57 +228,67 @@ class StorageService {
 
   // ===== Download History Methods =====
 
-  /// Read the local download-history blob, tolerating a corrupt entry
-  /// instead of crashing the caller. Returns {} when the key is absent
-  /// (the defaultValue '{}' below), when the stored value is not a
-  /// String, when it is not valid JSON, or when the top-level value is
-  /// not a Map. A corrupt value is moved to an isolation backup key (see
-  /// [_quarantineDownloadHistory]). Entries whose value is not a Map are
-  /// dropped, so a malformed entry cannot break a later field read.
-  Future<Map<String, dynamic>> _readDownloadHistorySafely() async {
-    final raw = HiveService.settingsBox.get(
-      _keyDownloadHistory,
-      defaultValue: '{}',
-    );
-    if (raw is! String) {
-      await _quarantineDownloadHistory(raw);
-      return {};
-    }
-    try {
-      final decoded = jsonDecode(raw);
-      if (decoded is! Map) {
-        await _quarantineDownloadHistory(raw);
-        return {};
-      }
-      final history = <String, dynamic>{};
-      for (final entry in decoded.entries) {
-        if (entry.value is Map) {
-          history['${entry.key}'] = Map<String, dynamic>.from(
-            entry.value as Map,
-          );
+  static const String _keyDownloadHistoryOrder = 'download_history_order';
+
+  static String _downloadHistoryEntryKey(String id) =>
+      'download_history_entry:$id';
+
+  /// One-time move from the single-blob layout to one key per book: a
+  /// single corrupt blob used to take the whole history with it, and every
+  /// add/remove re-encoded the entire table.
+  Future<void> _migrateDownloadHistoryIfNeeded() async {
+    final box = HiveService.settingsBox;
+    if (box.containsKey(_keyDownloadHistoryOrder)) return;
+    final raw = box.get(_keyDownloadHistory, defaultValue: '{}');
+    final order = <String>[];
+    if (raw is String && raw.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          for (final entry in decoded.entries) {
+            if (entry.value is! Map) continue;
+            final id = '${entry.key}';
+            await box.put(
+              _downloadHistoryEntryKey(id),
+              jsonEncode(Map<String, dynamic>.from(entry.value as Map)),
+            );
+            order.add(id);
+          }
         }
+      } catch (_) {
+        // Keep the old blob as a backup; the migrated entries (if any)
+        // survive and only unparsable rows are lost.
+        await box.put('${_keyDownloadHistory}_corrupt', raw);
       }
-      return history;
-    } catch (_) {
-      await _quarantineDownloadHistory(raw);
-      return {};
     }
+    await box.put(_keyDownloadHistoryOrder, order);
+    await box.delete(_keyDownloadHistory);
   }
 
-  /// Move a corrupt download-history value to an isolation backup key and
-  /// log the corruption (without the raw value) so the bad entry is
-  /// preserved for inspection instead of being overwritten. Best-effort:
-  /// a failed backup must not break the read that found the corruption.
-  Future<void> _quarantineDownloadHistory(Object? raw) async {
-    AppLog.report(
-      '[storage] ignoring corrupt download history entry',
-      tag: 'storage_service',
-    );
-    try {
-      await HiveService.settingsBox.put('${_keyDownloadHistory}_corrupt', raw);
-    } catch (_) {
-      // Best-effort backup; the read already returns {}.
+  /// Read the local download history, tolerating a corrupt entry instead of
+  /// crashing or dropping every other row. Entries whose value is not a Map
+  /// (or does not parse) are skipped individually.
+  Future<Map<String, dynamic>> _readDownloadHistorySafely() async {
+    await _migrateDownloadHistoryIfNeeded();
+    final box = HiveService.settingsBox;
+    final rawOrder = box.get(_keyDownloadHistoryOrder);
+    final ids = rawOrder is List
+        ? [for (final value in rawOrder) value.toString()]
+        : <String>[];
+    final history = <String, dynamic>{};
+    for (final id in ids) {
+      final raw = box.get(_downloadHistoryEntryKey(id));
+      if (raw is! String) continue;
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          history[id] = Map<String, dynamic>.from(decoded);
+        }
+      } catch (error) {
+        logIgnored('download_history_entry', error);
+      }
     }
+    return history;
   }
 
   /// Add book to download history
@@ -292,25 +303,31 @@ class StorageService {
     String? realPath,
   }) async {
     await _runSerialized(_keyDownloadHistory, () async {
-      final history = await _readDownloadHistorySafely();
-
-      history[bookId] = {
-        'title': title,
-        'author': author,
-        'filePath': filePath,
-        'cover': cover,
-        'extension': extension,
-        'downloadTime': DateTime.now().toIso8601String(),
-        // The real filesystem path under Download/zlibx/, remembered at
-        // publish time so a history record whose MediaStore row was
-        // disowned (app data cleared) can relink to the surviving file.
-        if (realPath != null) 'realPath': realPath,
-      };
-
-      await HiveService.settingsBox.put(
-        _keyDownloadHistory,
-        jsonEncode(history),
+      await _migrateDownloadHistoryIfNeeded();
+      final box = HiveService.settingsBox;
+      await box.put(
+        _downloadHistoryEntryKey(bookId),
+        jsonEncode({
+          'title': title,
+          'author': author,
+          'filePath': filePath,
+          'cover': cover,
+          'extension': extension,
+          'downloadTime': DateTime.now().toIso8601String(),
+          // The real filesystem path under Download/zlibx/, remembered at
+          // publish time so a history record whose MediaStore row was
+          // disowned (app data cleared) can relink to the surviving file.
+          if (realPath != null) 'realPath': realPath,
+        }),
       );
+      final rawOrder = box.get(_keyDownloadHistoryOrder);
+      final order = rawOrder is List
+          ? [for (final value in rawOrder) value.toString()]
+          : <String>[];
+      order
+        ..remove(bookId)
+        ..add(bookId);
+      await box.put(_keyDownloadHistoryOrder, order);
     });
   }
 
@@ -322,17 +339,17 @@ class StorageService {
     String? realPath,
   }) async {
     await _runSerialized(_keyDownloadHistory, () async {
-      final history = await _readDownloadHistorySafely();
-      final entry = history[bookId];
-      if (entry is! Map) return;
-      final next = Map<String, dynamic>.from(entry);
+      await _migrateDownloadHistoryIfNeeded();
+      final box = HiveService.settingsBox;
+      final key = _downloadHistoryEntryKey(bookId);
+      final raw = box.get(key);
+      if (raw is! String) return;
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return;
+      final next = Map<String, dynamic>.from(decoded);
       next['filePath'] = filePath;
       if (realPath != null) next['realPath'] = realPath;
-      history[bookId] = next;
-      await HiveService.settingsBox.put(
-        _keyDownloadHistory,
-        jsonEncode(history),
-      );
+      await box.put(key, jsonEncode(next));
     });
   }
 
@@ -353,14 +370,15 @@ class StorageService {
   /// Remove book from download history
   Future<void> removeFromDownloadHistory(String bookId) async {
     await _runSerialized(_keyDownloadHistory, () async {
-      final history = await _readDownloadHistorySafely();
-
-      history.remove(bookId);
-
-      await HiveService.settingsBox.put(
-        _keyDownloadHistory,
-        jsonEncode(history),
-      );
+      await _migrateDownloadHistoryIfNeeded();
+      final box = HiveService.settingsBox;
+      await box.delete(_downloadHistoryEntryKey(bookId));
+      final rawOrder = box.get(_keyDownloadHistoryOrder);
+      final order = rawOrder is List
+          ? [for (final value in rawOrder) value.toString()]
+          : <String>[];
+      order.remove(bookId);
+      await box.put(_keyDownloadHistoryOrder, order);
     });
   }
 
