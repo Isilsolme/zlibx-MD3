@@ -142,11 +142,10 @@ class ResumableDownloader {
             ? await file.length()
             : 0;
     final validator = start > 0 ? await _readValidator(meta) : null;
-    if (start > 0 && validator == null) {
-      // A partial file with no recorded validator cannot be trusted to
-      // belong to the same remote file: restart instead of appending.
-      start = 0;
-    }
+    // No validator (the mirror sends no ETag/Last-Modified) used to throw the
+    // partial away and download the whole book again. Keep it and ask with
+    // Range: only a 206 whose Content-Range proves it starts at our offset is
+    // appended, so a stale prefix can still not corrupt the file.
     // A pending entry cannot be truncated, only recreated: when the
     // resume offset is dropped, reset the writer before the request.
     if (pendingWriter != null &&
@@ -174,7 +173,9 @@ class ResumableDownloader {
     reqHeaders['Accept-Encoding'] = 'identity';
     if (start > 0) {
       reqHeaders['Range'] = 'bytes=$start-';
-      reqHeaders['If-Range'] = validator!;
+      // Without a validator there is no If-Range to send; the 206's own
+      // Content-Range is the proof instead (see below).
+      if (validator != null) reqHeaders['If-Range'] = validator;
     }
 
     final res = await dio.get<ResponseBody>(
@@ -228,7 +229,12 @@ class ResumableDownloader {
       final m = cr == null
           ? null
           : RegExp(r'^\s*bytes\s+(\d+)-', caseSensitive: false).firstMatch(cr);
-      if (cr != null && (m == null || int.parse(m.group(1)!) != start)) {
+      // A 206 with no Content-Range and no validator cannot be proven to
+      // continue OUR bytes, and a Content-Range for another offset proves it
+      // does not: both restart from zero instead of appending blind.
+      final unprovable = cr == null && validator == null;
+      if (unprovable ||
+          (cr != null && (m == null || int.parse(m.group(1)!) != start))) {
         await res.data?.stream.drain<void>();
         if (pendingWriter != null) {
           if (!await pendingWriter.reset()) {

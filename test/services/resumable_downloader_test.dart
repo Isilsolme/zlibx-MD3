@@ -17,6 +17,7 @@ class _Origin implements HttpClientAdapter {
   String? etag = '"v1"';
   String contentType = 'application/epub+zip';
   bool truncate = false; // advertise full length but send half
+  bool omitContentRange = false; // 206 without the offset proof
   int? contentRangeStart; // lie about where a 206 body starts
   final List<Map<String, dynamic>> seen = [];
 
@@ -45,9 +46,11 @@ class _Origin implements HttpClientAdapter {
       }
       out = body.sublist(start);
       status = 206;
-      h['content-range'] = [
-        'bytes ${contentRangeStart ?? start}-${body.length - 1}/${body.length}',
-      ];
+      if (!omitContentRange) {
+        h['content-range'] = [
+          'bytes ${contentRangeStart ?? start}-${body.length - 1}/${body.length}',
+        ];
+      }
     }
     h[Headers.contentLengthHeader] = ['${out.length}'];
     final sent = truncate ? out.sublist(0, out.length ~/ 2) : out;
@@ -195,13 +198,25 @@ void main() {
     expect(await File(path).readAsBytes(), o.body);
   });
 
-  test('a partial file without a recorded validator is not appended to',
+  test('a validator-less partial resumes when the 206 proves the offset',
       () async {
-    await File(path).writeAsBytes(List<int>.filled(100, 9));
+    // The partial really is the first 100 bytes of the remote file.
+    await File(path).writeAsBytes(book.sublist(0, 100));
     final o = _Origin(book);
     await ResumableDownloader.download(dioFor(o), 'https://x/f', path);
+    // Range was sent without If-Range, and the server's Content-Range proved
+    // the 206 starts at 100, so only the missing bytes were appended.
+    expect(o.seen.first.containsKey('Range'), isTrue);
+    expect(o.seen.first.containsKey('If-Range'), isFalse);
     expect(await File(path).readAsBytes(), book);
-    expect(o.seen.first.containsKey('Range'), isFalse);
+  });
+
+  test('an unprovable 206 restarts from zero instead of appending', () async {
+    final prefix = List<int>.filled(100, 9);
+    await File(path).writeAsBytes(prefix);
+    final o = _Origin(book)..omitContentRange = true;
+    await ResumableDownloader.download(dioFor(o), 'https://x/f', path);
+    expect(await File(path).readAsBytes(), book);
   });
 
   test('looksLikeHtml ignores BOM/whitespace and real binaries', () {
