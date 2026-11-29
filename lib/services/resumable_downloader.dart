@@ -296,6 +296,22 @@ class ResumableDownloader {
               'download body is an HTML page, not a book file',
             );
           }
+          // Wrong binary under the right name, or a resumed prefix that
+          // belongs to a different file: both would publish a corrupt book.
+          if (!resumed && DownloadMagic.mismatchFor(file.path, chunk)) {
+            throw DownloadContentException(
+              'downloaded bytes do not look like a '
+              '${DownloadMagic.extensionOf(file.path)} file',
+            );
+          }
+          if (resumed) {
+            final head = await DownloadMagic.readHead(file.path);
+            if (DownloadMagic.mismatchFor(file.path, head)) {
+              throw const DownloadContentException(
+                'the partial file has the wrong format; delete it and retry',
+              );
+            }
+          }
           if (!resumed) {
             // New file: remember its validator for future resumes.
             if (newValidator != null) {

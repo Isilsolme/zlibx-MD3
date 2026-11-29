@@ -207,7 +207,8 @@ void main() {
     final api = _apiWith(adapter);
     final dir = await Directory.systemTemp.createTemp('zlibx_hash_fallback');
     addTearDown(() => dir.delete(recursive: true));
-    final savePath = '${dir.path}/book.mobi';
+    // Unknown extension: this test covers hash resolution, not the format.
+    final savePath = '${dir.path}/book.bin';
 
     await api.downloadBook(_bookId, _shortHash, savePath, title: _title);
 

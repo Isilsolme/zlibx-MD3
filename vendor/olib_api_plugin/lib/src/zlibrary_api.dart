@@ -12,6 +12,7 @@ import 'book_detail_html.dart';
 import 'booklist.dart';
 import 'category.dart';
 import 'diamwall_interceptor.dart';
+import 'download_magic.dart';
 import 'download_stats.dart';
 import 'fulltext.dart';
 import 'related_booklists.dart';
@@ -60,6 +61,16 @@ abstract class PendingDownloadWriter {
 class DownloadHtmlException implements Exception {
   final String message;
   const DownloadHtmlException(this.message);
+  @override
+  String toString() => message;
+}
+
+/// The downloaded bytes do not look like the format the file name claims
+/// (wrong binary, or a corrupted partial prefix). Never resumable: the
+/// destination holds the wrong file.
+class DownloadMagicException implements Exception {
+  final String message;
+  const DownloadMagicException(this.message);
   @override
   String toString() => message;
 }

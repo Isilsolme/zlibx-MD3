@@ -62,7 +62,9 @@ void main() {
 
   setUp(() async {
     dir = await Directory.systemTemp.createTemp('resumable');
-    path = '${dir.path}/book.epub.part';
+    // Unknown extension on purpose: these tests exercise the transport,
+    // and a real format would now trip the download-magic check.
+    path = '${dir.path}/book.bin.part';
   });
   tearDown(() => dir.delete(recursive: true));
 
@@ -75,6 +77,14 @@ void main() {
     expect(File(ResumableDownloader.metaPathFor(path)).existsSync(), isFalse);
   });
 
+  test('a wrong file format is rejected before the bytes are kept', () async {
+    final o = _Origin(utf8.encode('this is definitely not a pdf'));
+    final wrongPath = '${dir.path}/book.pdf.part';
+    await expectLater(
+      ResumableDownloader.download(dioFor(o), 'https://x/f', wrongPath),
+      throwsA(isA<DownloadContentException>()),
+    );
+  });
   test('a matching md5 accepts the file', () async {
     final o = _Origin(book);
     await ResumableDownloader.download(

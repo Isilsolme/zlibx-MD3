@@ -179,8 +179,29 @@ mixin ZLibraryDownloads on ZLibraryApiBase {
       }
       received = 0;
     }
+    var firstChunk = true;
     try {
       await for (final chunk in res.data!.stream) {
+        if (firstChunk) {
+          firstChunk = false;
+          // A mirror can serve the wrong binary under the right name (a PDF
+          // as EPUB), and a resumed file can carry a prefix from a
+          // different copy. Both used to be published as a valid book.
+          if (!resumed && DownloadMagic.mismatchFor(savePath, chunk)) {
+            throw DownloadMagicException(
+              'downloaded bytes do not look like a '
+              '${DownloadMagic.extensionOf(savePath)} file',
+            );
+          }
+          if (resumed) {
+            final head = await DownloadMagic.readHead(savePath);
+            if (DownloadMagic.mismatchFor(savePath, head)) {
+              throw const DownloadMagicException(
+                'the partial file has the wrong format; delete it and retry',
+              );
+            }
+          }
+        }
         if (sink != null) {
           sink.add(chunk);
         } else {

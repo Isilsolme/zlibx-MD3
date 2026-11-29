@@ -277,6 +277,7 @@ mixin _DownloadEngineMixin on _DownloadPathsMixin {
       // publish failure above already discarded before throwing.
       if (e is DownloadContentException ||
           e is DownloadHtmlException ||
+          e is DownloadMagicException ||
           e is DownloadChecksumException) {
         if (pendingWriter != null) {
           await pendingWriter.discard();
