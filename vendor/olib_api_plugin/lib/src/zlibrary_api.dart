@@ -657,7 +657,14 @@ abstract class ZLibraryApiBase {
       }
       return _Raw(status: status, error: 'unexpected response format');
     } on FormatException {
-      if (_looksLikeCloudflare(body)) {
+      // Only a challenge status can be a Cloudflare wall: a normal page
+      // that merely mentions cloudflare (footer, support link) is not one,
+      // and mislabeling it sent the caller into the WebView solver instead
+      // of reporting the real error.
+      final challengeStatus = status == 403 ||
+          status == 503 ||
+          (status != null && status >= 520 && status <= 527);
+      if (challengeStatus && _looksLikeCloudflare(body)) {
         return _Raw(status: status, error: 'cf_blocked');
       }
       // Not JSON — keep the raw body: the site's list pages (booklists)

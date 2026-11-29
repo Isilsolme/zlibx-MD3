@@ -247,6 +247,23 @@ class BooklistsController extends AutoDisposeNotifier<BooklistsState> {
     state = state.copyWith(lists: lists);
   }
 
+  /// The visible page's identity: tab, filter and owning account. A
+  /// mutation that started on one page must not merge its result into a
+  /// different page (the user switched tab/account while it was in flight).
+  String _scopeKey() =>
+      '${state.tab}|${state.query}|${state.order}|${_accountIdFor(state.tab)}';
+
+  bool _scopeCurrent(String scope) => _alive && scope == _scopeKey();
+
+  /// The visible copy of [id] right now, or null when the list is not on
+  /// the current page any more.
+  Booklist? _currentList(String id) {
+    for (final item in state.lists) {
+      if (item.id == id) return item;
+    }
+    return null;
+  }
+
   /// Invalidate the cached mine list page (the URL `loadFirst` reads
   /// and writes), so a later refresh fetches fresh instead of
   /// repainting the pre-write page.
@@ -341,12 +358,13 @@ class BooklistsController extends AutoDisposeNotifier<BooklistsState> {
     if (listId == null) {
       return ApiResponse.fail('change booklist color not available');
     }
+    final scope = _scopeKey();
     final updated = _withColor(list, color);
     _replaceList(updated);
     try {
       final response =
           await _repository.setBooklistColor(id: listId, color: color);
-      if (!_alive) return response;
+      if (!_scopeCurrent(scope)) return response;
       if (response.success) {
         _repository.invalidateBooklist(
           list.url,
@@ -354,10 +372,22 @@ class BooklistsController extends AutoDisposeNotifier<BooklistsState> {
         );
         return response;
       }
-      _replaceList(list);
+      // Restore only the field this call changed: another mutation that
+      // succeeded meanwhile must not be rolled back with it.
+      final current = _currentList(list.id);
+      final originalColor = list.color;
+      if (current != null && originalColor != null) {
+        _replaceList(_withColor(current, originalColor));
+      }
       return response;
     } catch (_) {
-      if (_alive) _replaceList(list);
+      if (_alive) {
+        final current = _currentList(list.id);
+        final originalColor = list.color;
+        if (current != null && originalColor != null) {
+          _replaceList(_withColor(current, originalColor));
+        }
+      }
       return ApiResponse.fail('change booklist color failed');
     }
   }
@@ -374,11 +404,12 @@ class BooklistsController extends AutoDisposeNotifier<BooklistsState> {
     if (listId == null) {
       return ApiResponse.fail('change booklist visibility not available');
     }
+    final scope = _scopeKey();
     final updated = _withPrivate(list, !list.isPrivate);
     _replaceList(updated);
     try {
       final response = await _repository.toggleBooklistPublic(listId);
-      if (!_alive) return response;
+      if (!_scopeCurrent(scope)) return response;
       if (response.success) {
         _repository.invalidateBooklist(
           list.url,
@@ -386,10 +417,18 @@ class BooklistsController extends AutoDisposeNotifier<BooklistsState> {
         );
         return response;
       }
-      _replaceList(list);
+      final current = _currentList(list.id);
+      if (current != null) {
+        _replaceList(_withPrivate(current, list.isPrivate));
+      }
       return response;
     } catch (_) {
-      if (_alive) _replaceList(list);
+      if (_alive) {
+        final current = _currentList(list.id);
+        if (current != null) {
+          _replaceList(_withPrivate(current, list.isPrivate));
+        }
+      }
       return ApiResponse.fail('change booklist visibility failed');
     }
   }
@@ -409,18 +448,27 @@ class BooklistsController extends AutoDisposeNotifier<BooklistsState> {
     if (listId == null) {
       return ApiResponse.fail('favorite booklist not available');
     }
+    final scope = _scopeKey();
     final updated = _withFavorite(list, favorite);
     _replaceList(updated);
     try {
       final response = favorite
           ? await _repository.favoriteBooklist(listId)
           : await _repository.unfavoriteBooklist(listId);
-      if (!_alive) return response;
+      if (!_scopeCurrent(scope)) return response;
       if (response.success) return response;
-      _replaceList(list);
+      final current = _currentList(list.id);
+      if (current != null) {
+        _replaceList(_withFavorite(current, list.isFavorite));
+      }
       return response;
     } catch (_) {
-      if (_alive) _replaceList(list);
+      if (_alive) {
+        final current = _currentList(list.id);
+        if (current != null) {
+          _replaceList(_withFavorite(current, list.isFavorite));
+        }
+      }
       return ApiResponse.fail('favorite booklist failed');
     }
   }
@@ -628,7 +676,7 @@ class BooklistsController extends AutoDisposeNotifier<BooklistsState> {
       // currently holding the flag may release it: a newer loadMore
       // may have started since (a refresh cleared the way), and
       // clearing its flag would let a duplicate loadMore through.
-      if (tracksLoadMore && _loadMoreOwner == loadMoreToken) {
+      if (_alive && tracksLoadMore && _loadMoreOwner == loadMoreToken) {
         _loadMoreOwner = 0;
         state = state.copyWith(isLoadingMore: false);
       }

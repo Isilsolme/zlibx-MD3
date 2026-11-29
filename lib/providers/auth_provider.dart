@@ -35,11 +35,16 @@ class AuthState {
     bool? isLoading,
     String? error,
     bool? lineUnavailable,
+    // copyWith cannot express "set error to null" (copyWith(user: x) must
+    // keep a previous failure visible), so the start of a new login needs
+    // an explicit flag — otherwise the previous attempt's message hung on
+    // the new form.
+    bool clearError = false,
   }) {
     return AuthState(
       user: user ?? this.user,
       isLoading: isLoading ?? this.isLoading,
-      error: error ?? this.error,
+      error: clearError ? null : (error ?? this.error),
       lineUnavailable: lineUnavailable ?? this.lineUnavailable,
     );
   }
@@ -175,7 +180,7 @@ class AuthNotifier extends Notifier<AuthState> {
     // otherwise the plugin's rpc-login fallback could mistake the old
     // in-memory pair for a successful login and "log in" the wrong user.
     _api.clearSession();
-    state = state.copyWith(isLoading: true, error: null);
+    state = state.copyWith(isLoading: true, clearError: true);
 
     try {
       final response = await _api.login(email, password);
@@ -209,7 +214,7 @@ class AuthNotifier extends Notifier<AuthState> {
     ChallengeHtmlCache.clear();
     final epoch = ++_epoch;
     _api.clearSession();
-    state = state.copyWith(isLoading: true, error: null);
+    state = state.copyWith(isLoading: true, clearError: true);
 
     try {
       final response = await _api.loginWithToken(userId, userKey);

@@ -148,13 +148,8 @@ class AuthStorage {
   Future<void> clearAccount(String? userId) async {
     await _migrateLegacyIfNeeded();
     if (userId != null && userId.isNotEmpty) {
-      final accounts = await getStoredAccounts();
-      final kept = accounts
-          .where((a) => a['userId']?.toString() != userId)
-          .toList();
-      if (kept.length != accounts.length) {
-        await SecureStorage.write(_keyAccounts, jsonEncode(kept));
-      }
+      // Serialized removal (the list is a read-modify-write).
+      await removeAccount(userId);
     }
     final currentUserId = await SecureStorage.read(_keyUserId);
     if (userId == null || userId.isEmpty || currentUserId == userId) {
@@ -177,8 +172,20 @@ class AuthStorage {
     await SecureStorage.delete(_keyAccounts);
   }
 
+  /// Serializes the read-modify-write of the saved-accounts list: two
+  /// concurrent saves used to read the same old list and the later write
+  /// silently dropped the other account.
+  Future<void> _accountsChain = Future<void>.value();
+
+  Future<T> _runOnAccounts<T>(Future<T> Function() action) {
+    final result = _accountsChain.then((_) => action());
+    _accountsChain = result.then<void>((_) {}, onError: (Object _) {});
+    return result;
+  }
+
   /// Save an account to the list (session keys only — no password).
-  Future<void> saveAccount(Map<String, dynamic> account) async {
+  Future<void> saveAccount(Map<String, dynamic> account) =>
+      _runOnAccounts(() async {
     await _migrateLegacyIfNeeded();
     final accounts = await getStoredAccounts();
     final existingIndex = accounts.indexWhere(
@@ -198,23 +205,33 @@ class AuthStorage {
       accounts.removeAt(0);
     }
     await SecureStorage.write(_keyAccounts, jsonEncode(accounts));
-  }
+      });
 
   /// Get all stored accounts.
   Future<List<Map<dynamic, dynamic>>> getStoredAccounts() async {
     await _migrateLegacyIfNeeded();
     final raw = await SecureStorage.read(_keyAccounts);
     if (raw == null || raw.isEmpty) return [];
-    final decoded = jsonDecode(raw);
-    if (decoded is! List) return [];
-    return decoded.map((e) => Map<dynamic, dynamic>.from(e as Map)).toList();
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return [];
+      // A single corrupt entry must not wipe the whole list (it used to
+      // throw on the cast and the caller treated the account as gone).
+      return <Map<dynamic, dynamic>>[
+        for (final entry in decoded)
+          if (entry is Map) Map<dynamic, dynamic>.from(entry),
+      ];
+    } on FormatException {
+      return [];
+    }
   }
 
   /// Remove an account.
-  Future<void> removeAccount(String userId) async {
+  Future<void> removeAccount(String userId) =>
+      _runOnAccounts(() async {
     await _migrateLegacyIfNeeded();
     final accounts = await getStoredAccounts();
     accounts.removeWhere((a) => a['userId'] == userId);
     await SecureStorage.write(_keyAccounts, jsonEncode(accounts));
-  }
+      });
 }
