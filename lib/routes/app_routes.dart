@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:olib_api_plugin/olib_api_plugin.dart';
 
 import '../l10n/generated/app_localizations.dart';
+import '../constants/search_filters.dart';
 import '../models/display_book.dart';
 import '../screens/account/booklist_detail_screen.dart';
 import '../screens/account/booklists_screen.dart';
@@ -162,10 +163,11 @@ class AppRoutes {
   /// navigate to.
   static Future<T?> openSearchWithQuery<T extends Object?>(
     BuildContext context,
-    String query,
-  ) => Navigator.of(context).pushNamed<T>(
+    String query, {
+    SearchField? field,
+  }) => Navigator.of(context).pushNamed<T>(
     search,
-    arguments: SearchScreenArgs(query: query),
+    arguments: SearchScreenArgs(query: query, field: field),
   );
 
   /// The favorites page.
@@ -248,7 +250,10 @@ Map<String, WidgetBuilder> buildAppRoutes() {
       // author / publisher taps) or bare (search box, nav).
       final args = ModalRoute.of(context)!.settings.arguments;
       if (args is SearchScreenArgs) {
-        return SearchScreen(initialQuery: args.query);
+        return SearchScreen(
+      initialQuery: args.query,
+      initialField: args.field,
+    );
       }
       return const SearchScreen();
     },

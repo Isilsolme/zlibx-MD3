@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:olib_api_plugin/olib_api_plugin.dart';
 
+import '../../../constants/search_filters.dart';
 import '../../../core/book_description.dart';
 import '../../../models/display_book.dart';
 import '../../../l10n/generated/app_localizations.dart';
@@ -128,7 +129,11 @@ class BookInfoSection extends StatelessWidget {
               // heading only shows the author when it is non-empty,
               // so the callback can only fire then).
               onAuthorTap: book.author?.isNotEmpty ?? false
-                  ? () => AppRoutes.openSearchWithQuery(context, book.author!)
+                  ? () => AppRoutes.openSearchWithQuery(
+                      context,
+                      book.author!,
+                      field: SearchField.author,
+                    )
                   : null,
             ),
             if (tags.isNotEmpty) ...[
@@ -164,6 +169,7 @@ class BookInfoSection extends StatelessWidget {
                         l10n.publisher: () => AppRoutes.openSearchWithQuery(
                           context,
                           book.publisher!,
+                          field: SearchField.publisher,
                         ),
                       }
                     : null,

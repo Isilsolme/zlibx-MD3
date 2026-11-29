@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:olib_api_plugin/olib_api_plugin.dart';
 import 'package:zlibx/utils/diagnostics.dart';
+import '../constants/search_filters.dart';
 import '../models/display_book.dart';
 import '../services/annas_archieve.dart';
 import '../services/book_detail_page_repository.dart';
@@ -25,6 +26,10 @@ class SearchParams {
   final String? order;
   final int limit;
 
+  /// When set, results are filtered to books whose author/publisher
+  /// contains [query] (the eapi has no field parameter).
+  final SearchField? field;
+
   SearchParams({
     this.query,
     this.yearFrom,
@@ -33,6 +38,7 @@ class SearchParams {
     this.extensions,
     this.order,
     this.limit = 20,
+    this.field,
   });
 }
 
@@ -90,6 +96,24 @@ class SearchNotifier extends Notifier<SearchState> {
     return const SearchState();
   }
 
+  /// Client-side field restriction: the eapi has no author/publisher
+  /// parameter, so an author tap must not show books by other authors.
+  /// Pagination stays the server's (each page is filtered independently).
+  List<Book> _filterByField(List<Book> books, SearchParams params) {
+    final field = params.field;
+    if (field == null) return books;
+    final needle = (params.query ?? '').trim().toLowerCase();
+    if (needle.isEmpty) return books;
+    bool matches(Book book) {
+      final value = switch (field) {
+        SearchField.author => book.author,
+        SearchField.publisher => book.publisher,
+      };
+      return (value ?? '').toLowerCase().contains(needle);
+    }
+    return [for (final book in books) if (matches(book)) book];
+  }
+
   /// 统一取数入口，search / loadMore 共用。
   Future<ApiResponse<List<Book>>> _fetch(SearchParams params, int page) async {
     return _api.search(
@@ -118,7 +142,7 @@ class SearchNotifier extends Notifier<SearchState> {
 
       final totalPages = response.meta?['total_pages'] ?? 1;
       state = SearchState(
-        books: response.data ?? [],
+        books: _filterByField(response.data ?? const <Book>[], params),
         currentPage: 1,
         totalPages: totalPages is int ? totalPages : 1,
         hasSearched: true,
@@ -151,7 +175,10 @@ class SearchNotifier extends Notifier<SearchState> {
       // same book can appear on the next page and would render twice.
       final seen = state.books.map((book) => book.id).toSet();
       final merged = [...state.books];
-      for (final book in response.data ?? const <Book>[]) {
+      for (final book in _filterByField(
+        response.data ?? const <Book>[],
+        _lastParams!,
+      )) {
         if (seen.add(book.id)) merged.add(book);
       }
       state = state.copyWith(

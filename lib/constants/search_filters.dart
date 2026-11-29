@@ -268,3 +268,9 @@ Map<String, String> getExtensionDisplayNames(String locale) {
     'azw3': 'AZW3',
   };
 }
+
+/// Restrict a search to one metadata field. The eapi has no server-side
+/// parameter for this, so the filter is applied to the results client-side
+/// (pagination still follows the server's own page count).
+enum SearchField { author, publisher }
+

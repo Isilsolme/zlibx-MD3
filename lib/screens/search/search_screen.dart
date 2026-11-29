@@ -40,7 +40,10 @@ class SearchScreenArgs {
   /// screen.
   final String? query;
 
-  const SearchScreenArgs({this.query});
+  /// Restrict the preset query to the author or publisher field.
+  final SearchField? field;
+
+  const SearchScreenArgs({this.query, this.field});
 }
 
 class SearchScreen extends ConsumerStatefulWidget {
@@ -51,10 +54,14 @@ class SearchScreen extends ConsumerStatefulWidget {
   /// preset query.
   final String? initialQuery;
 
+  /// When set, the preset search is restricted to that metadata field.
+  final SearchField? initialField;
+
   const SearchScreen({
     super.key,
     this.initialSource,
     this.initialQuery,
+    this.initialField,
   });
 
   @override
@@ -568,6 +575,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
         .search(
           SearchParams(
             query: query,
+            field: widget.initialField,
             languages: searchLanguages[_selectedLanguage] != null
                 ? [searchLanguages[_selectedLanguage]!]
                 : null,
