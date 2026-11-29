@@ -130,14 +130,20 @@ class AuthNotifier extends Notifier<AuthState> {
             _isTransientError(response.error)) {
           // Line is unreachable — keep credentials, suggest switching.
           state = AuthState(user: cachedUser(), lineUnavailable: true);
-        } else {
-          // Real auth failure (e.g. invalid token) — drop THAT account's
+        } else if (response.authRejected) {
+          // The server proved this pair is rejected — drop THAT account's
           // creds, and make sure the plugin instance no longer holds the
           // rejected pair. The other saved accounts keep their sessions.
           _api.clearSession();
           await _storage.clearAccount(userId);
           if (!_isCurrent(epoch)) return;
           state = AuthState();
+        } else {
+          // Not a rejection we can prove (a 5xx, an unparsable answer):
+          // keep the pair and treat the line as unavailable. Deleting on
+          // anything but a proven rejection is what made one bad network
+          // moment log the user out.
+          state = AuthState(user: cachedUser(), lineUnavailable: true);
         }
       } catch (e) {
         if (!_isCurrent(epoch)) return;
@@ -330,12 +336,16 @@ class AuthNotifier extends Notifier<AuthState> {
       if (!_isCurrent(epoch)) return;
       if (response.success && response.data != null) {
         state = AuthState(user: response.data);
-      } else if (response.error == 'cf_blocked' ||
-          _isTransientError(response.error)) {
-        // Still unreachable — keep current user but mark line unavailable.
+      } else if (response.authRejected) {
+        // A proven rejection mid-session: that account leaves the device.
+        _api.clearSession();
+        await _storage.clearAccount(userId);
+        if (!_isCurrent(epoch)) return;
+        state = AuthState();
+      } else {
+        // Wall/timeout/5xx — keep current user, mark the line unavailable.
         state = state.copyWith(lineUnavailable: true);
       }
-      // Other errors: leave existing state alone; user can logout manually.
     } catch (error) {
       if (!_isCurrent(epoch)) return;
       logIgnored('auth_provider', error);

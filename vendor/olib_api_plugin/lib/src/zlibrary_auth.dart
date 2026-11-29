@@ -224,6 +224,7 @@ mixin ZLibraryAuth on ZLibraryApiBase {
       return ApiResponse.fail(
         profile.error ?? 'login succeeded but no user data',
         statusCode: profile.statusCode,
+        authRejected: profile.authRejected,
       );
     }
     final user = User.fromJson(userJson);
@@ -307,17 +308,40 @@ mixin ZLibraryAuth on ZLibraryApiBase {
     return ApiResponse.ok(null);
   }
 
+  /// True when a failed profile call proves the session pair is rejected.
+  /// A wall page, a timeout, a 5xx or an empty answer are LINE problems: the
+  /// stored pair has to survive those, otherwise one bad network moment
+  /// silently logs the user out and wipes the saved account.
+  static bool _looksLikeSessionRejection(int? status, String? error) {
+    if (status == 401) return true;
+    if (error == null) return false;
+    final text = error.toLowerCase();
+    return text.contains('not logged') ||
+        text.contains('login required') ||
+        text.contains('please login') ||
+        text.contains('unauthorized') ||
+        text.contains('session expired') ||
+        text.contains('session is not valid');
+  }
+
   Future<ApiResponse<User>> getProfile() async {
     final raw = await _get('/eapi/user/profile');
     if (raw.json == null) {
-      return ApiResponse.fail(raw.error ?? 'profile failed',
-          statusCode: raw.status);
+      final error = raw.error ?? 'profile failed';
+      return ApiResponse.fail(
+        error,
+        statusCode: raw.status,
+        authRejected: _looksLikeSessionRejection(raw.status, error),
+      );
     }
     final json = raw.json!;
     if (!ZLibraryApiBase._isSuccess(json)) {
+      final error =
+          (json['error'] ?? json['message'])?.toString() ?? 'profile failed';
       return ApiResponse.fail(
-        (json['error'] ?? json['message'])?.toString() ?? 'profile failed',
+        error,
         statusCode: raw.status,
+        authRejected: _looksLikeSessionRejection(raw.status, error),
       );
     }
     final userJson = ZLibraryApiBase._userJson(json);
