@@ -281,8 +281,19 @@ class _HistoryCoverThumb extends ConsumerWidget {
     final resolved = ref.watch(
       historyCoverProvider.select((covers) => covers[book.id.toString()]),
     );
-    final cover = resolved ?? book.cover;
-    if (cover == null || cover.isEmpty) {
+    // The metadata endpoint also hands out two dead values (a
+    // `collections//...` URL and the site's own no-cover placeholder, which
+    // would load fine and pretend to be a real cover), so both count as
+    // 'no cover' and the detail endpoint's cover fills in instead.
+    final listed = isInvalidHistoryCover(book.cover) ? null : book.cover;
+    final cover = resolved ?? listed;
+    if (cover == null) {
+      // Ask only when the row is actually on screen, and never during
+      // build: a page of 50 coverless rows used to fire 50 detail requests
+      // straight from build().
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        ref.read(historyCoverProvider.notifier).resolveCover(book);
+      });
       return const Icon(Icons.book, size: 50);
     }
     return ClipRRect(
@@ -297,7 +308,9 @@ class _HistoryCoverThumb extends ConsumerWidget {
         placeholder: (context, url) => const CoverPlaceholder.static(),
         errorWidget: (context, url, error) {
           if (resolved == null) {
-            ref.read(historyCoverProvider.notifier).resolveCover(book);
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              ref.read(historyCoverProvider.notifier).resolveCover(book);
+            });
           }
           return const CoverPlaceholder.static();
         },

@@ -1006,13 +1006,39 @@ final downloadedBooksProvider =
       DownloadedBooksNotifier.new,
     );
 
+/// A cover the cloud history list cannot use: empty, or one of the two
+/// dead values the metadata endpoint hands out — a
+/// `collections//<hash>.jpg` URL (the directory part is empty, so the file
+/// is not there) and the site's own no-cover placeholder
+/// `/img/cover-not-exists.png` (it would load fine and masquerade as a
+/// real cover, so it must never be requested at all). A real cover lives
+/// under `collections/<dir>/...` and passes.
+bool isInvalidHistoryCover(String? cover) {
+  if (cover == null || cover.trim().isEmpty) return true;
+  final value = cover.trim();
+  if (value.contains('collections//')) return true;
+  if (value.contains('cover-not-exists.png')) return true;
+  return false;
+}
+
 /// Resolved detail covers for cloud history rows, keyed by book id.
 ///
 /// The downloaded endpoint's cover value never loads, so a row whose
 /// listed cover fails falls back to the detail endpoint's cover — the
-/// same cover the detail page shows once its fetch completes.
+/// same cover the detail page shows once its fetch completes. Only rows
+/// actually on screen ask (the row schedules [resolveCover] after the
+/// frame), at most 3 detail requests in flight, each book once per
+/// session; a failed resolve keeps the placeholder and never retries.
 class HistoryCoverNotifier extends Notifier<Map<String, String>> {
   final Set<String> _attempted = <String>{};
+
+  /// Bounded concurrency (3) + FIFO: before the metadata lands, every row
+  /// whose cover failed asks for a detail request, and one 50-row page on
+  /// a slow mirror queued dozens at once. The queue drains them slowly;
+  /// _attempted still stops row rebuilds from retrying.
+  static const int _maxInFlight = 3;
+  final List<Book> _queue = <Book>[];
+  var _inFlight = 0;
 
   @override
   Map<String, String> build() => const <String, String>{};
@@ -1021,12 +1047,32 @@ class HistoryCoverNotifier extends Notifier<Map<String, String>> {
     final id = book.id.toString();
     if (book.id == 0 || _attempted.contains(id)) return;
     _attempted.add(id);
+    _queue.add(book);
+    _drain();
+  }
+
+  void _drain() {
+    while (_inFlight < _maxInFlight && _queue.isNotEmpty) {
+      final book = _queue.removeAt(0);
+      _inFlight++;
+      _resolve(book).whenComplete(() {
+        _inFlight--;
+        _drain();
+      });
+    }
+  }
+
+  Future<void> _resolve(Book book) async {
+    final id = book.id.toString();
     try {
       final response = await ref
           .read(zlibraryApiProvider)
           .getBookInfo(id, book.hash ?? '', title: book.title);
       final cover = response.data?.cover;
-      if (response.success && cover != null && cover.isNotEmpty) {
+      if (response.success &&
+          cover != null &&
+          cover.isNotEmpty &&
+          !isInvalidHistoryCover(cover)) {
         state = {...state, id: cover};
       }
     } catch (error) {
