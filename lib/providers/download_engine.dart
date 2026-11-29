@@ -231,7 +231,14 @@ mixin _DownloadEngineMixin on _DownloadPathsMixin {
         return;
       }
 
-      // Save to download history (with cover and extension for persistence)
+      // Save to download history (with cover and extension for persistence).
+      // A MediaStore download is recorded as a content:// URI, which stops
+      // opening after the app's data is cleared; remember the real path too
+      // so the history loader can relink to the surviving file.
+      String? downloadRealPath;
+      if (Platform.isAndroid && MediaStoreFiles.isContentUri(recordedPath)) {
+        downloadRealPath = await MediaStoreFiles.realPath(recordedPath);
+      }
       await _storage.addToDownloadHistory(
         book.id.toString(),
         book.title,
@@ -239,6 +246,7 @@ mixin _DownloadEngineMixin on _DownloadPathsMixin {
         recordedPath,
         cover: book.cover,
         extension: book.extension,
+        realPath: downloadRealPath,
       );
       if (_isRemoved(id)) {
         // Deleted while the history write was in flight: undo the row and

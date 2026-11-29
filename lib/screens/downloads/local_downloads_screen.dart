@@ -1,5 +1,6 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:share_plus/share_plus.dart';
@@ -457,6 +458,13 @@ class _DownloadItem extends ConsumerWidget {
     switch (action) {
       case 'details':
         if (!context.mounted) return;
+        final storedPath = task.filePath ?? '';
+        // A MediaStore download is recorded as a content:// URI, which the
+        // user cannot search for in a file manager. Show the real path when
+        // it can be resolved (a relinked orphan is already a real path).
+        final displayPath =
+            await MediaStoreFiles.realPath(storedPath) ?? storedPath;
+        if (!context.mounted) return;
         await showDialog<void>(
           context: context,
           builder: (_) => AlertDialog(
@@ -471,10 +479,19 @@ class _DownloadItem extends ConsumerWidget {
                 if (task.downloadedAt != null)
                   Text(formatDownloadDate(task.downloadedAt!)),
                 const SizedBox(height: 8),
-                SelectableText(task.filePath ?? ''),
+                SelectableText(displayPath),
               ],
             ),
             actions: [
+              if (displayPath.isNotEmpty)
+                TextButton.icon(
+                  onPressed: () async {
+                    await Clipboard.setData(ClipboardData(text: displayPath));
+                    if (context.mounted) showAppSnack(context, l.copyPathDone);
+                  },
+                  icon: const Icon(Icons.copy, size: 18),
+                  label: Text(l.copyPath),
+                ),
               TextButton(
                 onPressed: () => Navigator.pop(context),
                 child: Text(l.done),

@@ -354,6 +354,8 @@
   },
   "loginUseZsiteAccount": "请使用 z站 官网账号登录",
   "loginCookieImport": "使用站点 Cookie 登录",
+  "copyPath": "复制路径",
+  "copyPathDone": "路径已复制",
   "loginCookieImportAction": "登录",
   "loginCookieImportFailed": "该会话未被接受，Cookie 可能已过期——请重新从浏览器复制。",
   "loginCookieImportHint": "从浏览器复制 z站 的 Cookie（Cookie 请求头、cookies.txt 或 Cookie 导出 JSON 均可）粘贴到此处。只会读取 remix_userid 与 remix_userkey，不涉及密码。",

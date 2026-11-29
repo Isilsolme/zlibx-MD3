@@ -354,6 +354,8 @@
   },
   "loginUseZsiteAccount": "Please login with your z-site account",
   "loginCookieImport": "Use a site cookie",
+  "copyPath": "Copy path",
+  "copyPathDone": "Path copied",
   "loginCookieImportAction": "Sign in",
   "loginCookieImportFailed": "That session was not accepted. The cookie may have expired — copy it again from the browser.",
   "loginCookieImportHint": "Copy the z-site cookies from your browser (a Cookie header, a cookies.txt or a cookie-export JSON) and paste them here. Only remix_userid and remix_userkey are read; no password is involved.",

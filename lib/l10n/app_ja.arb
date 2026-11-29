@@ -354,6 +354,8 @@
   },
   "loginUseZsiteAccount": "Z-Libraryの公式アカウントでログインしてください",
   "loginCookieImport": "サイトの Cookie でログイン",
+  "copyPath": "パスをコピー",
+  "copyPathDone": "パスをコピーしました",
   "loginCookieImportAction": "ログイン",
   "loginCookieImportFailed": "このセッションは受け付けられませんでした。Cookie が期限切れかもしれません。ブラウザからもう一度コピーしてください。",
   "loginCookieImportHint": "ブラウザから zサイト の Cookie（Cookie ヘッダー、cookies.txt、Cookie エクスポート JSON のいずれか）をコピーしてここに貼り付けてください。読み取るのは remix_userid と remix_userkey のみで、パスワードは使いません。",

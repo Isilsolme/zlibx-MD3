@@ -2,7 +2,7 @@ part of 'download_provider.dart';
 
 /// Startup history load: reads persisted completed downloads and turns
 /// each entry into a task.
-mixin _DownloadHistoryMixin on _DownloadNotifierBase {
+mixin _DownloadHistoryMixin on _DownloadPathsMixin {
   /// Load completed downloads from storage on app startup
   Future<void> _loadDownloadHistory() async {
     try {
@@ -64,8 +64,6 @@ mixin _DownloadHistoryMixin on _DownloadNotifierBase {
   ) async {
     final filePath = data['filePath'] as String?;
     if (filePath == null) return null;
-    final file = File(filePath);
-    final fileExists = await MediaStoreFiles.exists(filePath);
 
     // Create a minimal Book object from stored data
     final book = Book(
@@ -76,20 +74,93 @@ mixin _DownloadHistoryMixin on _DownloadNotifierBase {
       extension: data['extension'] as String?,
     );
 
+    var resolvedPath = filePath;
+    var fileExists = await MediaStoreFiles.exists(filePath);
+    if (!fileExists) {
+      // Orphaned MediaStore row: clearing the app's data disowns the row,
+      // so the stored content:// URI no longer opens although the file is
+      // still in Download/zlibx/. Relink by real path instead of dropping
+      // the record: the path recorded at publish time first, then the
+      // filename rebuilt under Download/zlibx/. Clearing data never changes
+      // the app UID, so the file itself still opens.
+      final candidates = orphanRelinkCandidates(
+        storedRealPath: data['realPath'] as String?,
+        externalRoot: await _externalStorageRoot(),
+        displayName: _buildSafeFileName(book),
+      );
+      for (final candidate in candidates) {
+        if (await File(candidate).exists()) {
+          resolvedPath = candidate;
+          fileExists = true;
+          break;
+        }
+      }
+      if (fileExists) {
+        // Persist the recovery so the next load reads the real path
+        // directly instead of relinking again. Best-effort: a storage
+        // failure must not un-complete the task in memory.
+        try {
+          await _storage.updateDownloadHistoryLocation(
+            bookId,
+            resolvedPath,
+            realPath: resolvedPath,
+          );
+        } on Object catch (error) {
+          logIgnored('download_relink_persist', error);
+        }
+      }
+    }
+
+    final file = File(resolvedPath);
     return DownloadTask(
       id: bookId,
       book: book,
       progress: 1.0,
       status: fileExists ? DownloadStatus.completed : DownloadStatus.error,
-      filePath: filePath,
+      filePath: resolvedPath,
       error: fileExists ? null : 'File not found',
       downloadedAt: DateTime.tryParse(data['downloadTime']?.toString() ?? ''),
       // MediaStore content URIs have no local File to measure,
       // so the size stays unknown for history-loaded entries.
-      fileSize: fileExists && !MediaStoreFiles.isContentUri(filePath)
+      fileSize: fileExists && !MediaStoreFiles.isContentUri(resolvedPath)
           ? await file.length()
           : null,
       missingFile: !fileExists,
     );
   }
+
+  /// External storage root (`/storage/emulated/<user>`) used to rebuild a
+  /// Download/zlibx path; null when the platform has no external dir.
+  Future<String?> _externalStorageRoot() async {
+    if (!Platform.isAndroid) return null;
+    try {
+      final dir = await getExternalStorageDirectory();
+      if (dir == null) return null;
+      const marker = '/Android/data/';
+      final i = dir.path.indexOf(marker);
+      return i > 0 ? dir.path.substring(0, i) : null;
+    } catch (error) {
+      logIgnored('download_external_root', error);
+      return null;
+    }
+  }
+}
+
+/// Candidate real paths for a history record whose stored location no
+/// longer opens. The path recorded at publish time wins; the filename
+/// rebuilt under Download/zlibx/ is the fallback for records written
+/// before this fix.
+List<String> orphanRelinkCandidates({
+  String? storedRealPath,
+  String? externalRoot,
+  required String displayName,
+}) {
+  final candidates = <String>[];
+  if (storedRealPath != null && storedRealPath.isNotEmpty) {
+    candidates.add(storedRealPath);
+  }
+  if (externalRoot != null && externalRoot.isNotEmpty) {
+    candidates.add('$externalRoot/Download/zlibx/$displayName');
+  }
+  return candidates;
 }

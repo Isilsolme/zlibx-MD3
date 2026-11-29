@@ -216,14 +216,21 @@ class MediaStoreFiles {
     if (isContentUri(location)) {
       if (!_onAndroid) return false;
       try {
-        return await _channel.invokeMethod<bool>(
+        final found = await _channel.invokeMethod<bool>(
               'contentExists',
               <String, Object>{'uri': location},
             ) ??
             false;
+        if (found) return true;
       } on PlatformException {
         return false;
       }
+      // A stored content URI can stop opening (the row is disowned after
+      // the app's data is cleared) while the file is still on disk. Resolve
+      // the real path and stat it before calling the record missing.
+      final real = await realPath(location);
+      if (real != null) return File(real).exists();
+      return false;
     }
     return File(location).exists();
   }
@@ -274,18 +281,43 @@ class MediaStoreFiles {
     return false;
   }
 
-  /// Resolve a location to a plain file path share_plus can hand to
-  /// the system share sheet. Plain paths pass through unchanged;
-  /// content:// URIs are copied to a temp file in the app cache dir
-  /// first (share_plus cannot share a content URI directly).
-  /// Returns null when the temp copy fails.
-  static Future<String?> shareablePath(String location) async {
+  /// Resolve a location to the real filesystem path: content:// URIs are
+  /// resolved through MediaStore (RELATIVE_PATH + DISPLAY_NAME under the
+  /// external storage root), plain paths pass through unchanged. Returns
+  /// null when it cannot be resolved — callers fall back to the stored
+  /// location.
+  static Future<String?> realPath(String? location) async {
+    if (location == null || location.isEmpty) return null;
     if (!isContentUri(location)) return location;
     if (!_onAndroid) return null;
     try {
       final path = await _channel.invokeMethod<String>(
-        'copyContentToCache',
+        'realPathForContent',
         <String, Object>{'uri': location},
+      );
+      return (path != null && path.isNotEmpty) ? path : null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
+  /// Resolve a location to a plain file path share_plus can hand to the
+  /// system share sheet.
+  ///
+  /// Both forms are copied into the app cache first: a content:// URI
+  /// cannot be shared directly, and a relinked orphan's real path sits in
+  /// the public Downloads folder, which share_plus' FileProvider does not
+  /// own — sharing it raw fails on device. Returns null when the copy
+  /// fails.
+  static Future<String?> shareablePath(String location) async {
+    if (!_onAndroid) return isContentUri(location) ? null : location;
+    try {
+      final content = isContentUri(location);
+      final path = await _channel.invokeMethod<String>(
+        content ? 'copyContentToCache' : 'copyFileToCache',
+        content
+            ? <String, Object>{'uri': location}
+            : <String, Object>{'path': location},
       );
       return (path != null && path.isNotEmpty) ? path : null;
     } on PlatformException {

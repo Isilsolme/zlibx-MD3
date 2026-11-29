@@ -289,6 +289,7 @@ class StorageService {
     String filePath, {
     String? cover,
     String? extension,
+    String? realPath,
   }) async {
     await _runSerialized(_keyDownloadHistory, () async {
       final history = await _readDownloadHistorySafely();
@@ -300,8 +301,34 @@ class StorageService {
         'cover': cover,
         'extension': extension,
         'downloadTime': DateTime.now().toIso8601String(),
+        // The real filesystem path under Download/zlibx/, remembered at
+        // publish time so a history record whose MediaStore row was
+        // disowned (app data cleared) can relink to the surviving file.
+        if (realPath != null) 'realPath': realPath,
       };
 
+      await HiveService.settingsBox.put(
+        _keyDownloadHistory,
+        jsonEncode(history),
+      );
+    });
+  }
+
+  /// Patch a history record's location after a relink, keeping every other
+  /// field (title, cover, download time) untouched.
+  Future<void> updateDownloadHistoryLocation(
+    String bookId,
+    String filePath, {
+    String? realPath,
+  }) async {
+    await _runSerialized(_keyDownloadHistory, () async {
+      final history = await _readDownloadHistorySafely();
+      final entry = history[bookId];
+      if (entry is! Map) return;
+      final next = Map<String, dynamic>.from(entry);
+      next['filePath'] = filePath;
+      if (realPath != null) next['realPath'] = realPath;
+      history[bookId] = next;
       await HiveService.settingsBox.put(
         _keyDownloadHistory,
         jsonEncode(history),

@@ -5,6 +5,7 @@ import android.content.ContentValues
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.os.PowerManager
 import android.provider.MediaStore
 import android.util.Log
@@ -143,6 +144,18 @@ class MainActivity : FlutterActivity() {
                             runAsync(result, lightExecutor) { contentExists(uri) }
                         }
                     }
+                    "realPathForContent" -> {
+                        // Resolving RELATIVE_PATH + DISPLAY_NAME hits the
+                        // ContentResolver: keep it off the platform thread.
+                        val uri = call.argument<String>("uri")?.let(Uri::parse)
+                        if (uri == null) {
+                            result.success(null)
+                        } else {
+                            runAsync(result, lightExecutor) {
+                                realPathForContent(uri)
+                            }
+                        }
+                    }
                     "openContent" -> {
                         val uri = call.argument<String>("uri")?.let(Uri::parse)
                         result.success(uri != null && openContent(uri))
@@ -161,6 +174,14 @@ class MainActivity : FlutterActivity() {
                             result.success(null)
                         } else {
                             runAsync(result) { copyContentToCache(uri) }
+                        }
+                    }
+                    "copyFileToCache" -> {
+                        val path = call.argument<String>("path")
+                        if (path == null) {
+                            result.success(null)
+                        } else {
+                            runAsync(result) { copyFileToCache(path) }
                         }
                     }
                     "createPendingDownload" -> {
@@ -482,6 +503,73 @@ class MainActivity : FlutterActivity() {
             } catch (e: Exception) {
                 Log.w(TAG, "Share cleanup: delete failed", e)
             }
+        }
+    }
+
+    /// Resolve a Downloads/zlibx content URI to its real filesystem path
+    /// (RELATIVE_PATH + DISPLAY_NAME under the external storage root).
+    ///
+    /// Clearing the app's data disowns MediaStore rows: the stored URI then
+    /// fails every ContentResolver check while the file itself survives, so
+    /// the history can relink by this path instead of showing File not found.
+    /// Only this app's own publish target (Download/zlibx/...) is resolved,
+    /// so a forged URI cannot probe another app's files. Returns null when
+    /// the row is gone, the target is out of scope, or the resolver throws.
+    private fun realPathForContent(uri: Uri): String? {
+        if (uri.scheme != "content" || uri.authority != "media") return null
+        return try {
+            val projection = arrayOf(
+                MediaStore.MediaColumns.RELATIVE_PATH,
+                MediaStore.MediaColumns.DISPLAY_NAME,
+            )
+            contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
+                if (!cursor.moveToFirst()) return null
+                val relIndex = cursor.getColumnIndex(
+                    MediaStore.MediaColumns.RELATIVE_PATH,
+                )
+                val nameIndex = cursor.getColumnIndex(
+                    MediaStore.MediaColumns.DISPLAY_NAME,
+                )
+                if (relIndex < 0 || nameIndex < 0) return null
+                val relPath = cursor.getString(relIndex) ?: return null
+                val displayName = cursor.getString(nameIndex) ?: return null
+                if (!relPath.startsWith("Download/zlibx")) return null
+                val external = Environment.getExternalStorageDirectory().absolutePath
+                // RELATIVE_PATH ends with '/', e.g. "Download/zlibx/".
+                "$external/$relPath$displayName"
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "MediaStore real path failed", e)
+            null
+        }
+    }
+
+    /// Copy a plain file path into the share cache dir. share_plus can only
+    /// hand the system a file its own FileProvider owns, which excludes the
+    /// public Downloads folder a relinked orphan lives in. The name is cut on
+    /// UTF-8 boundaries for the same 255-byte reason as [copyContentToCache].
+    private fun copyFileToCache(path: String): String? {
+        cleanupStaleShareFiles()
+        return try {
+            val source = File(path)
+            if (!source.exists()) return null
+            val rawName = source.name.replace('/', '_').replace('\\', '_')
+            val dot = rawName.lastIndexOf('.')
+            val stem = if (dot > 0) rawName.substring(0, dot) else rawName
+            val ext = if (dot > 0) rawName.substring(dot) else ""
+            val safeName = truncateUtf8Bytes(stem, 120) +
+                truncateUtf8Bytes(ext, 16)
+            val target = File(
+                cacheDir,
+                "share_${System.currentTimeMillis()}_$safeName",
+            )
+            source.inputStream().use { input ->
+                target.outputStream().use { output -> input.copyTo(output) }
+            }
+            target.absolutePath
+        } catch (e: Exception) {
+            Log.w(TAG, "MediaStore copy file to cache failed", e)
+            null
         }
     }
 
