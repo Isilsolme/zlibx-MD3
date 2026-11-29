@@ -104,7 +104,9 @@ mixin _DownloadEngineMixin on _DownloadPathsMixin {
         // book's hash; verify it so a mirror answering the wrong file is
         // reported instead of published. z-library and LAN books carry no
         // md5-shaped hash and skip the check.
-        await DownloadStallGuard().run<void>(
+        await _downloadWithRetry(
+          cancelToken: cancelToken,
+          attempt: () => DownloadStallGuard().run<void>(
           parent: cancelToken,
           body: (attemptToken, onBytes) => _downloadResumable(
             dio,
@@ -125,9 +127,13 @@ mixin _DownloadEngineMixin on _DownloadPathsMixin {
             cancelToken: attemptToken,
             pendingWriter: pendingWriter,
           ),
+          ),
         );
       } else if (!alreadyExists) {
         // 默认路径：用户自己 z站 账号查 URL + 下载
+        await _downloadWithRetry(
+          cancelToken: cancelToken,
+          attempt: () async {
         try {
           await DownloadStallGuard().run<void>(
             parent: cancelToken,
@@ -161,6 +167,8 @@ mixin _DownloadEngineMixin on _DownloadPathsMixin {
           }
           rethrow;
         }
+          },
+        );
       }
 
       if (cancelToken.isCancelled) return;
@@ -360,6 +368,48 @@ mixin _DownloadEngineMixin on _DownloadPathsMixin {
     }
   }
 
+  /// Delays between transient retries. Tuned so a mirror hiccup is
+  /// ridden out while a genuinely broken link still fails quickly.
+  static const List<Duration> _retryDelays = <Duration>[
+    Duration(seconds: 2),
+    Duration(seconds: 4),
+    Duration(seconds: 8),
+  ];
+
+  /// Run one download attempt, retrying a transient failure with backoff.
+  ///
+  /// A retry keeps the partial file and the same task: both transports
+  /// resume from the bytes on disk, so the second attempt only transfers
+  /// what is missing. Content, format, checksum, quota and cancellation
+  /// failures are terminal — [isRetryableDownloadError] decides.
+  Future<void> _downloadWithRetry({
+    required Future<void> Function() attempt,
+    required CancelToken cancelToken,
+  }) async {
+    var retries = 0;
+    while (true) {
+      try {
+        await attempt();
+        return;
+      } catch (error) {
+        if (cancelToken.isCancelled) rethrow;
+        if (retries >= _retryDelays.length ||
+            !isRetryableDownloadError(error)) {
+          rethrow;
+        }
+        final delay = _retryDelays[retries];
+        retries++;
+        AppLog.report(
+          'download attempt failed (\${error.runtimeType}); retrying in '
+          '\${delay.inSeconds}s',
+          tag: 'download_provider',
+        );
+        await Future<void>.delayed(delay);
+        if (cancelToken.isCancelled) return;
+      }
+    }
+  }
+
   /// The source's md5 when the book carries one (Anna/LibGen set it on
   /// `Book.hash`); null for z-library / LAN books.
   static String? _expectedMd5Of(Book book) {
@@ -441,4 +491,38 @@ mixin _DownloadEngineMixin on _DownloadPathsMixin {
       }
     }
   }
+}
+/// True when a failed download attempt may succeed on a retry into the
+/// same destination: transient transport failures that leave the partial
+/// file usable. Content, format, checksum, quota and cancellation failures
+/// are terminal — retrying cannot change the bytes or the user's intent.
+bool isRetryableDownloadError(Object error) {
+  if (error is DownloadNoProgressException) return true;
+  if (error is DownloadTruncatedException) return true;
+  if (error is SocketException) return true;
+  if (error is HandshakeException) return true;
+  if (error is DioException) {
+    if (error.type == DioExceptionType.cancel) return false;
+    final status = error.response?.statusCode;
+    if (status != null) return status >= 500;
+    switch (error.type) {
+      case DioExceptionType.connectionError:
+      case DioExceptionType.connectionTimeout:
+      case DioExceptionType.sendTimeout:
+      case DioExceptionType.receiveTimeout:
+      case DioExceptionType.unknown:
+        return true;
+      case DioExceptionType.badCertificate:
+      case DioExceptionType.badResponse:
+      case DioExceptionType.cancel:
+        return false;
+    }
+  }
+  // The vendor plugin reports a short read as this StateError string; the
+  // local transport has its own DownloadTruncatedException.
+  if (error is StateError &&
+      error.message.toString().startsWith('download truncated:')) {
+    return true;
+  }
+  return false;
 }
